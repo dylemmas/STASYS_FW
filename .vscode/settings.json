@@ -1,0 +1,14 @@
+{
+    "platformio-ide.disablePIOHome": true,
+    "platformio-ide.autoRebuildAutocompleteIndex": false,
+    "platformio-ide.defaultProjectConfiguration": "esp32dev",
+    "files.exclude": {
+        "**/.pio": true
+    },
+    "search.exclude": {
+        "**/.pio": true
+    },
+    "files.watcherExclude": {
+        "**/.pio/**": true
+    }
+}

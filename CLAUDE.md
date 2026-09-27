@@ -1,0 +1,47 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Project overview
+
+STASYS is an ESP32 Classic Bluetooth firmware project. It uses ESP-IDF APIs through PlatformIO, targets the `esp32dev` board, and builds a release image with a custom partition table. The firmware acquires motion, magnetic, piezo, and battery data, authenticates a Bluetooth SPP client, and periodically sends a compact binary sensor packet.
+
+## Verified hardware notes
+
+The connected GY-273 module is labeled HMC5883L but contains a QMC5883P-compatible sensor. It responds at I2C address `0x2C`, with chip ID `0x80` at register `0x00`; it does not respond at the HMC5883L address `0x1E`. QMC control register `0x0A` must be written with `0x55` to enable normal measurement mode at 50 Hz. Writing `0x0C` puts the sensor into suspend mode and produces zero magnetic readings. The firmware retains the HMC5883L probe as a compatibility fallback.
+
+## Common commands
+
+Run these from the repository root on Windows. PlatformIO Core must be installed and available as `pio` (or use the PlatformIO IDE integration).
+
+```text
+pio run                         # Build the ESP32 firmware
+pio run -t clean                # Remove the PlatformIO build output
+pio device list                 # List available serial ports
+pio run -t upload               # Build and flash the connected board
+pio device monitor -b 115200   # Open the firmware serial monitor
+pio run -t upload && pio device monitor -b 115200
+```
+
+For a specific Windows COM port, add `--upload-port COMx` to the upload command and `--port COMx` to the monitor command. The configured monitor speed is 115200 baud.
+
+Host-side protocol tests live in `test/` and run with `python -m unittest discover -s test` from the repository root (8 tests). They run on the desktop; do not assume ESP32 hardware-dependent sensor code will run there.
+
+The project can also be opened as a native ESP-IDF project because the root `CMakeLists.txt` calls the ESP-IDF project CMake integration, but `platformio.ini` is the checked-in build configuration and pins the Espressif32 platform version (`6.12.0`).
+
+## Architecture
+
+- [src/main.cpp](src/main.cpp) is the application coordinator and ESP-IDF entry point (`app_main`). It initializes NVS, creates the FreeRTOS event group, initializes sensors and Bluetooth, then starts the sensor and battery tasks. Bluetooth Classic SPP callbacks manage connection state, line-oriented authentication, and transmission.
+- [components/sensors/](components/sensors/) is the hardware abstraction layer. It uses ESP-IDF's newer I2C master API for the MPU and the magnetometers (QMC5883P at `0x2C` with HMC5883L fallback at `0x1E`), and ADC oneshot APIs for the piezo and battery channels. Sensor pin/address mappings, sampling cadence, oversampling, and battery conversion constants are in [components/system_config.h](components/system_config.h). Note that `components/system_config.h` and `components/system_config/system_config.h` are duplicates and must be kept in sync.
+- [components/app_protocol/](components/app_protocol/) owns the device/application wire format. `app_protocol.h` defines the 36-byte packet layout and authentication interface; `app_protocol.cpp` serializes little-endian values and computes the SHA-256 challenge response using mbedTLS. Changes here must remain compatible with the client that consumes the SPP stream.
+- [components/system_config/](components/system_config/) is the ESP-IDF component wrapper for the shared system configuration header. Its CMake registration makes the configuration available as a component dependency; the implementation file is intentionally minimal.
+- Component dependencies are declared in each component's `CMakeLists.txt`: `src` requires `app_protocol`, `sensors`, `system_config`, and `bt`; `sensors` requires `driver`, `esp_adc`, and `system_config`; and `app_protocol` requires `mbedtls`.
+- [sdkconfig.defaults](sdkconfig.defaults) enables ESP32 Classic Bluetooth, Bluedroid, SPP, BR/EDR-only controller mode, a 1 kHz FreeRTOS tick, and performance optimization. [partitions.csv](partitions.csv) defines NVS, OTA metadata, one OTA app slot, and SPIFFS; keep firmware size within the configured app partition.
+- [platformio.ini](platformio.ini) selects the ESP32 Dev Module, ESP-IDF framework, 240 MHz CPU, release build, 115200 monitor speed, and the custom partitions file.
+- [legacy/](legacy/) contains older Arduino sketches and should not be treated as the active implementation unless explicitly porting or comparing legacy behavior. The `include/` and `lib/` directories currently contain PlatformIO template README files rather than active project code.
+
+## Runtime flow
+
+At startup, `app_main` initializes NVS and the sensor HAL, then starts Bluetooth SPP under the device name `STASYS-XXXX`. A connected client receives `READY`, sends a newline-terminated challenge, and is marked authenticated after the SHA-256 response is generated. Once authenticated, `sensor_task` oversamples the MPU/piezo inputs, captures peak acceleration and averaged gyro data, reads the magnetometer through `staysys_mag_read()` (QMC5883P preferred, HMC5883L fallback), serializes the payload, and sends packets at `STASYS_PACKET_PERIOD_US`. A diagnostic `SENS` line with accel/gyro/mag values is also logged every 500 ms regardless of Bluetooth state; `staysys_sensors_init` logs a one-time I2C scan, magnetometer probe results, and a QMC register dump. `battery_task` periodically averages ADC samples and updates the battery percentage shared with the packet producer.
+
+When changing protocol fields, authentication behavior, sensor scaling, GPIOs, I2C addresses, task timing, or Bluetooth state handling, inspect both the relevant component and [src/main.cpp](src/main.cpp); these concerns cross component boundaries even though the code is split into ESP-IDF components.
