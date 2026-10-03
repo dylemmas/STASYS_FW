@@ -255,6 +255,16 @@ static void sensor_task(void *)
     float previous[3] = {0};
     const int64_t diagnostic_interval_us = 500000;
     int64_t next_log_deadline = 0;
+    // Stage 1: full-rate monitoring of candidate pins GPIO32 (ADC1 ch4) and
+    // GPIO33 (ADC1 ch5), the only channels showing activity in the ADC scan.
+    adc_oneshot_chan_cfg_t cand_config = {
+        .atten = ADC_ATTEN_DB_11,
+        .bitwidth = ADC_BITWIDTH_12,
+    };
+    adc_oneshot_config_channel(sensors.adc1, ADC_CHANNEL_4, &cand_config);
+    adc_oneshot_config_channel(sensors.adc1, ADC_CHANNEL_5, &cand_config);
+    int diag_max_gpio32 = 0;
+    int diag_max_gpio33 = 0;
     while (true) {
         int64_t deadline = esp_timer_get_time() + STASYS_PACKET_PERIOD_US;
         have_mpu = false;
@@ -265,6 +275,16 @@ static void sensor_task(void *)
         int successful_mpu_reads = 0;
         uint16_t max_piezo = 0;
         for (int i = 0; i < STASYS_OVERSAMPLE_LOOPS; ++i) {
+            int cand_sample = 0;
+            if (adc_oneshot_read(sensors.adc1, ADC_CHANNEL_4, &cand_sample) == ESP_OK &&
+                cand_sample > diag_max_gpio32) {
+                diag_max_gpio32 = cand_sample;
+            }
+            cand_sample = 0;
+            if (adc_oneshot_read(sensors.adc1, ADC_CHANNEL_5, &cand_sample) == ESP_OK &&
+                cand_sample > diag_max_gpio33) {
+                diag_max_gpio33 = cand_sample;
+            }
             if (staysys_mpu_read(&sensors, last_mpu) != ESP_OK) {
                 esp_rom_delay_us(STASYS_SENSOR_DELAY_US);
                 continue;
@@ -307,10 +327,77 @@ static void sensor_task(void *)
         };
         int64_t now = esp_timer_get_time();
         if (now >= next_log_deadline) {
-            ESP_LOGI(TAG, "SENS accel[m/s2]=(%.3f,%.3f,%.3f) gyro[rad/s]=(%.3f,%.3f,%.3f) mag[raw]=(%d,%d,%d)",
+            ESP_LOGI(TAG, "SENS accel[m/s2]=(%.3f,%.3f,%.3f) gyro[rad/s]=(%.3f,%.3f,%.3f) mag[raw]=(%d,%d,%d) piezo[raw]=%u",
                      payload.ax, payload.ay, payload.az,
                      payload.gx, payload.gy, payload.gz,
-                     payload.mag_x, payload.mag_y, payload.mag_z);
+                     payload.mag_x, payload.mag_y, payload.mag_z,
+                     (unsigned)payload.piezo);
+
+            int piezo_min = 4095, piezo_max = 0, piezo_sum = 0;
+            int piezo_nonzero = 0, piezo_errors = 0;
+            const int piezo_burst_count = 200;
+            int64_t piezo_burst_start = esp_timer_get_time();
+            for (int i = 0; i < piezo_burst_count; ++i) {
+                int sample = 0;
+                if (staysys_piezo_read(&sensors, &sample) != ESP_OK) {
+                    ++piezo_errors;
+                    continue;
+                }
+                if (sample < piezo_min) piezo_min = sample;
+                if (sample > piezo_max) piezo_max = sample;
+                piezo_sum += sample;
+                if (sample != 0) ++piezo_nonzero;
+            }
+            int64_t piezo_burst_duration = esp_timer_get_time() - piezo_burst_start;
+            int piezo_valid_count = piezo_burst_count - piezo_errors;
+            ESP_LOGI(TAG, "PIEZO n=%d min=%d max=%d mean=%d nonzero=%d errs=%d dt_us=%lld",
+                     piezo_burst_count,
+                     piezo_valid_count ? piezo_min : 0,
+                     piezo_max,
+                     piezo_valid_count ? piezo_sum / piezo_valid_count : 0,
+                     piezo_nonzero,
+                     piezo_errors,
+                     (long long)piezo_burst_duration);
+            ESP_LOGI(TAG, "CAND gpio32=%d gpio33=%d", diag_max_gpio32, diag_max_gpio33);
+            diag_max_gpio32 = 0;
+            diag_max_gpio33 = 0;
+
+            const adc_channel_t scan_channels[] = {
+                ADC_CHANNEL_0, ADC_CHANNEL_1, ADC_CHANNEL_2, ADC_CHANNEL_3,
+                ADC_CHANNEL_4, ADC_CHANNEL_5, ADC_CHANNEL_6, ADC_CHANNEL_7,
+            };
+            const int scan_gpios[] = {36, 37, 38, 39, 32, 33, 34, 35};
+            adc_oneshot_chan_cfg_t scan_config = {
+                .atten = ADC_ATTEN_DB_11,
+                .bitwidth = ADC_BITWIDTH_12,
+            };
+            adc_oneshot_chan_cfg_t piezo_restore_config = {
+                .atten = ADC_ATTEN_DB_11,
+                .bitwidth = ADC_BITWIDTH_12,
+            };
+            for (int channel_index = 0; channel_index < 8; ++channel_index) {
+                adc_channel_t channel = scan_channels[channel_index];
+                if (channel == sensors.battery_channel) continue;
+                int config_err = adc_oneshot_config_channel(sensors.adc1, channel, &scan_config);
+                int channel_min = 4095, channel_max = 0;
+                if (config_err == ESP_OK) {
+                    for (int sample_index = 0; sample_index < 20; ++sample_index) {
+                        int sample = 0;
+                        if (adc_oneshot_read(sensors.adc1, channel, &sample) == ESP_OK) {
+                            if (sample < channel_min) channel_min = sample;
+                            if (sample > channel_max) channel_max = sample;
+                        }
+                    }
+                } else {
+                    channel_min = channel_max = -config_err;
+                }
+                ESP_LOGI(TAG, "ADCSCAN ch=%d gpio=%d min=%d max=%d",
+                         (int)channel, scan_gpios[channel_index], channel_min, channel_max);
+            }
+            if (adc_oneshot_config_channel(sensors.adc1, sensors.piezo_channel,
+                                           &piezo_restore_config) != ESP_OK) {
+                ESP_LOGE(TAG, "failed to restore piezo ADC config");
+            }
             next_log_deadline = now + diagnostic_interval_us;
         }
         uint8_t packet[STASYS_PACKET_SIZE];
