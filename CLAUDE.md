@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project overview
 
-STASYS is an ESP32 Classic Bluetooth firmware project. It uses ESP-IDF APIs through PlatformIO, targets the `esp32dev` board, and builds a release image with a custom partition table. The firmware acquires motion, magnetic, piezo, and battery data, authenticates a Bluetooth SPP client, and periodically sends a compact binary sensor packet.
+STASYS is an ESP32 Classic Bluetooth firmware project. It uses ESP-IDF APIs through PlatformIO, targets the `esp32dev` board, and builds a release image with a custom partition table. The firmware acquires motion, magnetic, piezo, and battery data and periodically sends a compact binary sensor packet over Bluetooth SPP. The SPP link and the application protocol carry no authentication or encryption: any host in range can connect and read the stream.
 
 ## Verified hardware notes
 
@@ -25,23 +25,78 @@ pio run -t upload && pio device monitor -b 115200
 
 For a specific Windows COM port, add `--upload-port COMx` to the upload command and `--port COMx` to the monitor command. The configured monitor speed is 115200 baud.
 
-Host-side protocol tests live in `test/` and run with `python -m unittest discover -s test` from the repository root (8 tests). They run on the desktop; do not assume ESP32 hardware-dependent sensor code will run there.
+Host-side protocol tests live in `test/` and run with `python -m unittest discover -s test` from the repository root (21 tests). They run on the desktop; do not assume ESP32 hardware-dependent sensor code will run there.
 
 The project can also be opened as a native ESP-IDF project because the root `CMakeLists.txt` calls the ESP-IDF project CMake integration, but `platformio.ini` is the checked-in build configuration and pins the Espressif32 platform version (`6.12.0`).
 
 ## Architecture
 
-- [src/main.cpp](src/main.cpp) is the application coordinator and ESP-IDF entry point (`app_main`). It initializes NVS, creates the FreeRTOS event group, initializes sensors and Bluetooth, then starts the sensor and battery tasks. Bluetooth Classic SPP callbacks manage connection state, line-oriented authentication, and transmission.
+- [src/main.cpp](src/main.cpp) is the application coordinator and ESP-IDF entry point (`app_main`). It initializes NVS, creates the FreeRTOS event group, initializes sensors and Bluetooth, then starts the sensor and battery tasks. Bluetooth Classic SPP callbacks manage connection state and transmission; the link requires no pairing/authentication/encryption, and incoming application data is ignored.
 - [components/sensors/](components/sensors/) is the hardware abstraction layer. It uses ESP-IDF's newer I2C master API for the MPU and the magnetometers (QMC5883P at `0x2C` with HMC5883L fallback at `0x1E`), and ADC oneshot APIs for the piezo and battery channels. Sensor pin/address mappings, sampling cadence, oversampling, and battery conversion constants are in [components/system_config.h](components/system_config.h). Note that `components/system_config.h` and `components/system_config/system_config.h` are duplicates and must be kept in sync.
-- [components/app_protocol/](components/app_protocol/) owns the device/application wire format. `app_protocol.h` defines the 36-byte packet layout and authentication interface; `app_protocol.cpp` serializes little-endian values and computes the SHA-256 challenge response using mbedTLS. Changes here must remain compatible with the client that consumes the SPP stream.
+- [components/app_protocol/](components/app_protocol/) owns the device/application wire format. `app_protocol.h` defines the 36-byte packet layout; `app_protocol.cpp` serializes little-endian values. Changes here must remain compatible with the client that consumes the SPP stream.
 - [components/system_config/](components/system_config/) is the ESP-IDF component wrapper for the shared system configuration header. Its CMake registration makes the configuration available as a component dependency; the implementation file is intentionally minimal.
-- Component dependencies are declared in each component's `CMakeLists.txt`: `src` requires `app_protocol`, `sensors`, `system_config`, and `bt`; `sensors` requires `driver`, `esp_adc`, and `system_config`; and `app_protocol` requires `mbedtls`.
+- Component dependencies are declared in each component's `CMakeLists.txt`: `src` requires `app_protocol`, `sensors`, `system_config`, and `bt`; and `sensors` requires `driver`, `esp_adc`, and `system_config`.
 - [sdkconfig.defaults](sdkconfig.defaults) enables ESP32 Classic Bluetooth, Bluedroid, SPP, BR/EDR-only controller mode, a 1 kHz FreeRTOS tick, and performance optimization. [partitions.csv](partitions.csv) defines NVS, OTA metadata, one OTA app slot, and SPIFFS; keep firmware size within the configured app partition.
 - [platformio.ini](platformio.ini) selects the ESP32 Dev Module, ESP-IDF framework, 240 MHz CPU, release build, 115200 monitor speed, and the custom partitions file.
 - [legacy/](legacy/) contains older Arduino sketches and should not be treated as the active implementation unless explicitly porting or comparing legacy behavior. The `include/` and `lib/` directories currently contain PlatformIO template README files rather than active project code.
 
 ## Runtime flow
 
-At startup, `app_main` initializes NVS and the sensor HAL, then starts Bluetooth SPP under the device name `STASYS-XXXX`. A connected client receives `READY`, sends a newline-terminated challenge, and is marked authenticated after the SHA-256 response is generated. Once authenticated, `sensor_task` oversamples the MPU/piezo inputs, captures peak acceleration and averaged gyro data, reads the magnetometer through `staysys_mag_read()` (QMC5883P preferred, HMC5883L fallback), serializes the payload, and sends packets at `STASYS_PACKET_PERIOD_US`. A diagnostic `SENS` line with accel/gyro/mag values is also logged every 500 ms regardless of Bluetooth state; `staysys_sensors_init` logs a one-time I2C scan, magnetometer probe results, and a QMC register dump. `battery_task` periodically averages ADC samples and updates the battery percentage shared with the packet producer.
+At startup, `app_main` initializes NVS and the sensor HAL, then starts Bluetooth SPP under the device name `STASYS-XXXX`. A connected client receives `READY v=2\n` and sensor packets stream immediately without pairing, encryption, or an application-level exchange. `sensor_task` oversamples the MPU/piezo inputs, captures peak acceleration and averaged gyro data, reads the magnetometer through `staysys_mag_read()` (QMC5883P preferred, HMC5883L fallback), serializes the payload, and sends packets at `STASYS_PACKET_PERIOD_US`. A diagnostic `SENS` line with accel/gyro/mag values is also logged every 500 ms regardless of Bluetooth state; `staysys_sensors_init` logs a one-time I2C scan, magnetometer probe results, and a QMC register dump. `battery_task` periodically averages ADC samples and updates the battery percentage shared with the packet producer.
 
-When changing protocol fields, authentication behavior, sensor scaling, GPIOs, I2C addresses, task timing, or Bluetooth state handling, inspect both the relevant component and [src/main.cpp](src/main.cpp); these concerns cross component boundaries even though the code is split into ESP-IDF components.
+When changing protocol fields, sensor scaling, GPIOs, I2C addresses, task timing, or Bluetooth state handling, inspect both the relevant component and [src/main.cpp](src/main.cpp); these concerns cross component boundaries even though the code is split into ESP-IDF components.
+
+## Behavioral guidelines to reduce common LLM coding mistakes.
+
+Tradeoff: These guidelines bias toward caution over speed. For trivial tasks, use judgment.
+
+1. Think Before Coding
+Don't assume. Don't hide confusion. Surface tradeoffs.
+
+Before implementing:
+
+State your assumptions explicitly. If uncertain, ask.
+If multiple interpretations exist, present them - don't pick silently.
+If a simpler approach exists, say so. Push back when warranted.
+If something is unclear, stop. Name what's confusing. Ask.
+2. Simplicity First
+Minimum code that solves the problem. Nothing speculative.
+
+No features beyond what was asked.
+No abstractions for single-use code.
+No "flexibility" or "configurability" that wasn't requested.
+No error handling for impossible scenarios.
+If you write 200 lines and it could be 50, rewrite it.
+Ask yourself: "Would a senior engineer say this is overcomplicated?" If yes, simplify.
+
+3. Surgical Changes
+Touch only what you must. Clean up only your own mess.
+
+When editing existing code:
+
+Don't "improve" adjacent code, comments, or formatting.
+Don't refactor things that aren't broken.
+Match existing style, even if you'd do it differently.
+If you notice unrelated dead code, mention it - don't delete it.
+When your changes create orphans:
+
+Remove imports/variables/functions that YOUR changes made unused.
+Don't remove pre-existing dead code unless asked.
+The test: Every changed line should trace directly to the user's request.
+
+4. Goal-Driven Execution
+Define success criteria. Loop until verified.
+
+Transform tasks into verifiable goals:
+
+"Add validation" → "Write tests for invalid inputs, then make them pass"
+"Fix the bug" → "Write a test that reproduces it, then make it pass"
+"Refactor X" → "Ensure tests pass before and after"
+For multi-step tasks, state a brief plan:
+
+1. [Step] → verify: [check]
+2. [Step] → verify: [check]
+3. [Step] → verify: [check]
+Strong success criteria let you loop independently. Weak criteria ("make it work") require constant clarification.
+
+These guidelines are working if: fewer unnecessary changes in diffs, fewer rewrites due to overcomplication, and clarifying questions come before implementation rather than after mistakes

@@ -4,7 +4,6 @@
 #include "freertos/semphr.h"
 #include "esp_log.h"
 #include "esp_system.h"
-#include "esp_random.h"
 #include "nvs_flash.h"
 #include "esp_bt.h"
 #include "esp_bt_main.h"
@@ -28,28 +27,8 @@ static portMUX_TYPE spp_lock = portMUX_INITIALIZER_UNLOCKED;
 static SemaphoreHandle_t spp_tx_mutex;
 static uint32_t spp_handle;
 static bool spp_congested;
-static uint32_t spp_generation;
-static uint8_t auth_nonce[STASYS_AUTH_NONCE_SIZE];
-static char auth_rx[STASYS_AUTH_MAX_LINE + 1];
-static size_t auth_rx_len;
-static uint8_t auth_attempts;
-static int64_t auth_deadline_us;
-
-enum class spp_auth_state : uint8_t { DISCONNECTED, WAITING_FOR_PROOF, AUTHENTICATED };
-static spp_auth_state auth_state = spp_auth_state::DISCONNECTED;
 
 #define BT_CONNECTED BIT0
-#define BT_AUTHENTICATED BIT1
-
-extern "C" int staysys_provisioned_key(const uint8_t **key, size_t *key_len)
-    __attribute__((weak));
-static int device_key_provider(const uint8_t **key, size_t *key_len, void *)
-{
-    /* Production must override this with protected per-device provisioning.
-     * The weak default deliberately fails closed and contains no credential. */
-    if (staysys_provisioned_key == nullptr) return -1;
-    return staysys_provisioned_key(key, key_len);
-}
 
 static bool spp_write(uint32_t handle, const uint8_t *data, size_t length)
 {
@@ -60,165 +39,61 @@ static bool spp_write(uint32_t handle, const uint8_t *data, size_t length)
     return result == ESP_OK;
 }
 
-static bool hex_decode(const char *input, size_t length, uint8_t *output, size_t output_len)
-{
-    if (input == nullptr || output == nullptr || length != output_len * 2u) return false;
-    for (size_t i = 0; i < output_len; ++i) {
-        auto nibble = [](char c) -> int {
-            if (c >= '0' && c <= '9') return c - '0';
-            if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-            if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-            return -1;
-        };
-        int high = nibble(input[i * 2]);
-        int low = nibble(input[i * 2 + 1]);
-        if (high < 0 || low < 0) return false;
-        output[i] = (uint8_t)((high << 4) | low);
-    }
-    return true;
-}
-
-static size_t build_auth_transcript(uint8_t *out, size_t capacity)
-{
-    uint8_t identity[6];
-    esp_read_mac(identity, ESP_MAC_BT);
-    const char domain[] = "STASYS-AUTH/v2\0";
-    if (capacity < sizeof(domain) - 1 + sizeof(identity) + sizeof(spp_generation) + sizeof(auth_nonce)) return 0;
-    size_t offset = 0;
-    memcpy(out + offset, domain, sizeof(domain) - 1); offset += sizeof(domain) - 1;
-    memcpy(out + offset, identity, sizeof(identity)); offset += sizeof(identity);
-    uint32_t generation = spp_generation;
-    memcpy(out + offset, &generation, sizeof(generation)); offset += sizeof(generation);
-    memcpy(out + offset, auth_nonce, sizeof(auth_nonce)); offset += sizeof(auth_nonce);
-    return offset;
-}
-
 static void reset_spp_state(bool clear_handle)
 {
     portENTER_CRITICAL(&spp_lock);
-    auth_state = spp_auth_state::DISCONNECTED;
-    auth_rx_len = 0;
-    auth_attempts = 0;
-    auth_deadline_us = 0;
-    memset(auth_nonce, 0, sizeof(auth_nonce));
     spp_congested = false;
     if (clear_handle) spp_handle = 0;
     portEXIT_CRITICAL(&spp_lock);
-    xEventGroupClearBits(app_events, BT_CONNECTED | BT_AUTHENTICATED);
+    xEventGroupClearBits(app_events, BT_CONNECTED);
 }
 
 static void spp_callback(esp_spp_cb_event_t event, esp_spp_cb_param_t *param)
 {
     switch (event) {
     case ESP_SPP_INIT_EVT:
-        esp_spp_start_srv(ESP_SPP_SEC_AUTHENTICATE | ESP_SPP_SEC_ENCRYPT, ESP_SPP_ROLE_SLAVE, 0, "STASYS");
+        esp_spp_start_srv(ESP_SPP_SEC_NONE, ESP_SPP_ROLE_SLAVE, 0, "STASYS");
         break;
     case ESP_SPP_SRV_OPEN_EVT: {
-        if (xEventGroupGetBits(app_events) & BT_CONNECTED) {
-            esp_spp_disconnect(param->srv_open.handle);
-            break;
-        }
-        portENTER_CRITICAL(&spp_lock);
-        ++spp_generation;
-        if (spp_generation == 0) ++spp_generation;
-        spp_handle = param->srv_open.handle;
-        spp_congested = false;
-        auth_rx_len = 0;
-        auth_attempts = 0;
-        auth_deadline_us = esp_timer_get_time() + (int64_t)STASYS_AUTH_TIMEOUT_MS * 1000;
-        auth_state = spp_auth_state::WAITING_FOR_PROOF;
-        for (size_t i = 0; i < sizeof(auth_nonce); i += sizeof(uint32_t)) {
-            uint32_t random = esp_random();
-            size_t count = sizeof(auth_nonce) - i;
-            if (count > sizeof(random)) count = sizeof(random);
-            memcpy(auth_nonce + i, &random, count);
-        }
-        uint32_t handle = spp_handle;
-        portEXIT_CRITICAL(&spp_lock);
-        xEventGroupSetBits(app_events, BT_CONNECTED);
-        char nonce_hex[STASYS_AUTH_NONCE_SIZE * 2 + 1];
-        static const char hex[] = "0123456789abcdef";
-        for (size_t i = 0; i < sizeof(auth_nonce); ++i) {
-            nonce_hex[i * 2] = hex[auth_nonce[i] >> 4];
-            nonce_hex[i * 2 + 1] = hex[auth_nonce[i] & 0xf];
-        }
-        nonce_hex[sizeof(nonce_hex) - 1] = '\0';
-        char greeting[sizeof(nonce_hex) + 16];
-        int greeting_len = snprintf(greeting, sizeof(greeting), "READY v=%u\nAUTH %s\n", STASYS_AUTH_VERSION, nonce_hex);
-        if (greeting_len <= 0 || !spp_write(handle, (const uint8_t *)greeting, (size_t)greeting_len)) {
+        uint32_t handle = param->srv_open.handle;
+        if (param->srv_open.status != ESP_SPP_SUCCESS) {
             esp_spp_disconnect(handle);
-        }
-        break;
-    }
-    case ESP_SPP_DATA_IND_EVT: {
-        spp_auth_state state;
-        uint32_t handle;
-        int64_t deadline;
-        portENTER_CRITICAL(&spp_lock);
-        state = auth_state;
-        handle = spp_handle;
-        deadline = auth_deadline_us;
-        portEXIT_CRITICAL(&spp_lock);
-        if (state == spp_auth_state::AUTHENTICATED) break;
-        if (state != spp_auth_state::WAITING_FOR_PROOF ||
-            esp_timer_get_time() > deadline) {
-            if (handle != 0) esp_spp_disconnect(handle);
             break;
         }
-        for (uint16_t i = 0; i < param->data_ind.len; ++i) {
-            uint8_t byte = param->data_ind.data[i];
-            if (byte == '\n') {
-                auth_rx[auth_rx_len] = '\0';
-                const char prefix[] = "PROOF ";
-                bool valid_line = auth_rx_len == sizeof(prefix) - 1 + STASYS_AUTH_PROOF_HEX_SIZE &&
-                                  memcmp(auth_rx, prefix, sizeof(prefix) - 1) == 0;
-                uint8_t received[STASYS_AUTH_PROOF_SIZE] = {0};
-                uint8_t expected[STASYS_AUTH_PROOF_SIZE] = {0};
-                uint8_t transcript[sizeof("STASYS-AUTH/v2\0") - 1 + 6 + 4 + STASYS_AUTH_NONCE_SIZE];
-                const uint8_t *key = nullptr;
-                size_t key_len = 0;
-                size_t transcript_len = build_auth_transcript(transcript, sizeof(transcript));
-                bool success = valid_line && hex_decode(auth_rx + sizeof(prefix) - 1,
-                                                         STASYS_AUTH_PROOF_HEX_SIZE,
-                                                         received, sizeof(received)) &&
-                               staysys_auth_get_key(&key, &key_len) == 0 &&
-                               transcript_len != 0 &&
-                               staysys_auth_proof(key, key_len, transcript, transcript_len, expected) == 0 &&
-                               staysys_constant_time_equal(received, expected, sizeof(received));
-                staysys_secure_zero(expected, sizeof(expected));
-                staysys_secure_zero(received, sizeof(received));
-                staysys_secure_zero(transcript, sizeof(transcript));
-                auth_rx_len = 0;
-                if (success) {
-                    auth_state = spp_auth_state::AUTHENTICATED;
-                    xEventGroupSetBits(app_events, BT_AUTHENTICATED);
-                    static const uint8_t ok[] = "OK\n";
-                    if (!spp_write(handle, ok, sizeof(ok) - 1)) esp_spp_disconnect(handle);
-                } else if (++auth_attempts >= STASYS_AUTH_MAX_ATTEMPTS) {
-                    esp_spp_disconnect(handle);
-                } else {
-                    static const uint8_t fail[] = "FAIL\n";
-                    (void)spp_write(handle, fail, sizeof(fail) - 1);
-                }
-            } else if (byte != '\r') {
-                if (auth_rx_len >= STASYS_AUTH_MAX_LINE) {
-                    auth_rx_len = 0;
-                    if (++auth_attempts >= STASYS_AUTH_MAX_ATTEMPTS) esp_spp_disconnect(handle);
-                } else {
-                    auth_rx[auth_rx_len++] = (char)byte;
-                }
-            }
+        bool accept;
+        portENTER_CRITICAL(&spp_lock);
+        accept = spp_handle == 0;
+        if (accept) {
+            spp_handle = handle;
+            spp_congested = false;
         }
+        portEXIT_CRITICAL(&spp_lock);
+        if (!accept) {
+            esp_spp_disconnect(handle);
+            break;
+        }
+        static const uint8_t greeting[] = "READY v=2\n";
+        if (!spp_write(handle, greeting, sizeof(greeting) - 1)) {
+            reset_spp_state(true);
+            esp_spp_disconnect(handle);
+            break;
+        }
+        xEventGroupSetBits(app_events, BT_CONNECTED);
         break;
     }
     case ESP_SPP_CONG_EVT:
         portENTER_CRITICAL(&spp_lock);
-        spp_congested = param->cong.cong;
+        if (param->cong.handle == spp_handle) spp_congested = param->cong.cong;
         portEXIT_CRITICAL(&spp_lock);
         break;
-    case ESP_SPP_CLOSE_EVT:
-        reset_spp_state(true);
+    case ESP_SPP_CLOSE_EVT: {
+        uint32_t closed = param->close.handle;
+        portENTER_CRITICAL(&spp_lock);
+        bool current = closed != 0 && closed == spp_handle;
+        portEXIT_CRITICAL(&spp_lock);
+        if (current) reset_spp_state(true);
         break;
+    }
     default:
         break;
     }
@@ -244,7 +119,7 @@ static void bt_init(void)
     char name[24];
     snprintf(name, sizeof(name), "STASYS-%04X", (uint16_t)(mac >> 32));
     ESP_ERROR_CHECK(esp_bt_dev_set_device_name(name));
-    ESP_ERROR_CHECK(esp_bt_gap_set_scan_mode(ESP_BT_CONNECTABLE, ESP_BT_NON_DISCOVERABLE));
+    ESP_ERROR_CHECK(esp_bt_gap_set_scan_mode(ESP_BT_CONNECTABLE, ESP_BT_GENERAL_DISCOVERABLE));
 }
 
 static void sensor_task(void *)
@@ -406,9 +281,10 @@ static void sensor_task(void *)
             uint32_t handle;
             portENTER_CRITICAL(&spp_lock);
             handle = spp_handle;
-            bool can_send = auth_state == spp_auth_state::AUTHENTICATED && !spp_congested && handle != 0;
+            bool can_send = !spp_congested && handle != 0;
             portEXIT_CRITICAL(&spp_lock);
             if (can_send && !spp_write(handle, packet, sizeof(packet))) {
+                reset_spp_state(true);
                 esp_spp_disconnect(handle);
             }
         }
@@ -449,7 +325,6 @@ extern "C" void app_main(void)
     if (app_events == NULL) abort();
     spp_tx_mutex = xSemaphoreCreateMutex();
     if (spp_tx_mutex == NULL) abort();
-    staysys_auth_set_key_provider(device_key_provider, nullptr);
     ESP_ERROR_CHECK(staysys_sensors_init(&sensors));
     bt_init();
     TaskHandle_t sensor_handle = NULL;

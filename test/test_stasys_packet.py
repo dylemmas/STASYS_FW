@@ -10,7 +10,6 @@ from tools.stasys_packet import (
     Packet,
     PacketParser,
     PacketParseError,
-    SppAuthenticationError,
     SppReceiver,
     encode_packet,
     parse_packet,
@@ -103,31 +102,28 @@ class FakeSerial:
 
 
 class SppReceiverTests(unittest.TestCase):
-    def test_authentication_handles_fragments_and_coalesced_first_frame(self):
-        import hmac
-        from tools.stasys_packet import auth_transcript, auth_proof
-        key = b"test-secret"
-        identity = bytes.fromhex("010203040506")
-        generation = 7
-        nonce = bytes(range(32))
-        proof = auth_proof(key, auth_transcript(identity, generation, nonce)).hex().encode("ascii")
+    def test_ready_and_packet_are_read_without_writing(self):
         packet = Packet(1, 2, 3, 4, 5, 6, -1, 2, -3, 400, 88)
-        serial = FakeSerial([
-            b"READY v=2\nAUTH " + nonce.hex().encode("ascii")[:17],
-            nonce.hex().encode("ascii")[17:] + b"\n",
-            b"OK\n" + encode_packet(packet),
-        ])
-        receiver = SppReceiver(serial, key=key, identity=identity, generation=generation, read_size=128)
-        decoded = receiver.read_packets(limit=1)
-        self.assertEqual(decoded, [parse_packet(encode_packet(packet))])
-        self.assertEqual(serial.writes, [b"PROOF " + proof + b"\n"])
-        self.assertFalse(serial.closed)
+        frame = encode_packet(packet)
+        serial = FakeSerial([b"READY v=2\n" + frame])
+        receiver = SppReceiver(serial, read_size=128)
 
-    def test_authentication_rejects_wrong_proof(self):
-        serial = FakeSerial([b"READY v=2\nAUTH " + bytes(32).hex().encode("ascii") + b"\n", b"FAIL\n"])
-        receiver = SppReceiver(serial, key=b"test-secret", identity=bytes(6), generation=1, read_size=128)
-        with self.assertRaises(SppAuthenticationError):
-            receiver.read_packets(limit=1)
+        decoded = receiver.read_packets(limit=1)
+
+        self.assertEqual(decoded, [parse_packet(frame)])
+        self.assertEqual(serial.writes, [])
+        self.assertGreaterEqual(receiver.parser.discarded_bytes, len(b"READY v=2\n"))
+
+    def test_packet_fragmentation_is_reassembled_without_writing(self):
+        packet = Packet(1, 2, 3, 4, 5, 6, -1, 2, -3, 400, 88)
+        frame = encode_packet(packet)
+        serial = FakeSerial([b"READY v=2\n" + frame[:9], frame[9:]])
+        receiver = SppReceiver(serial, read_size=128)
+
+        decoded = receiver.read_packets(limit=1)
+
+        self.assertEqual(decoded, [parse_packet(frame)])
+        self.assertEqual(serial.writes, [])
 
 
 if __name__ == "__main__":
