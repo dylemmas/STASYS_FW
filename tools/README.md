@@ -6,41 +6,37 @@ from a Windows Bluetooth outgoing COM port. The live mode requires `pyserial`.
 
 ## Live Windows COM-port usage
 
-Pair the ESP32 with Windows and note the **Outgoing** Bluetooth COM port. Do not
-use the USB COM port used by PlatformIO for flashing and firmware logs. Install
-the optional serial dependency:
+Note the **Outgoing** Bluetooth COM port for the STASYS device. Do not use the
+USB COM port used by PlatformIO for flashing and firmware logs. Install the
+optional serial dependency:
 
 ```text
 python -m pip install pyserial
 ```
 
-Start a live receiver with a development key file or environment variable. No
-key is embedded or supplied by default:
+Start a live receiver:
 
 ```text
-python tools/stasys_packet.py --port COM7 --key-file device.key --identity 010203040506 --generation 1
+python tools/stasys_packet.py --port COM7
 ```
 
-Alternatively use `--key-env STASYS_DEVICE_KEY`; the value is read only from
-the process environment. To stop after a fixed number:
+To stop after a fixed number of packets:
 
 ```text
-python tools/stasys_packet.py --port COM7 --key-file device.key --identity 010203040506 --generation 1 --count 10
+python tools/stasys_packet.py --port COM7 --count 10
 ```
 
 The default 115200 baud value is nominal for a virtual Bluetooth COM port. The
-receiver still treats the connection as an arbitrary byte stream. It handles
-fragmented reads, multiple frames in one read, and authentication text followed
-by binary data. The secret is intentionally not stored in this guide.
+receiver treats the connection as an arbitrary byte stream and handles
+fragmented reads, multiple frames in one read, and resynchronization.
 
-## Transport and authentication
+## Transport
 
-The firmware sends `READY v=2\n` followed by `AUTH <64 hex nonce>\n` after
-connection. The client returns `PROOF <64 hex HMAC>\n`, where the HMAC-SHA256
-transcript is the domain `STASYS-AUTH/v2` plus the Bluetooth identity, little-
-endian connection generation, and raw nonce. The firmware replies `OK\n` only
-when a protected per-device key verifies the proof; missing provisioning fails
-closed. Binary sensor frames begin after this step.
+The firmware does not require Bluetooth link authentication/encryption or an
+application-level proof exchange. After connection it sends `READY v=2\n`, then
+streams binary sensor frames immediately. The receiver ignores the text greeting
+and synchronizes on the `AA BB` packet header. Host operating systems may still
+apply their own Bluetooth pairing policies.
 
 ## Frame format
 

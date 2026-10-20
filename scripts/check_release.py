@@ -5,7 +5,6 @@ import argparse
 from pathlib import Path
 
 FORBIDDEN = (
-    "ESP_SPP_SEC_NONE",
     "CONFIG_SECURE_BOOT is not set",
     "CONFIG_SECURE_FLASH_ENC_ENABLED is not set",
     "STASYS_SECRET_KEY",

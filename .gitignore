@@ -4,13 +4,11 @@
 .vscode/launch.json
 .vscode/ipch
 
-# Generated build artifacts and local credentials
+# Generated build artifacts
 build/
 *.bin
 *.elf
 *.map
-*.key
-*.pem
 
 __pycache__/
 *.pyc
