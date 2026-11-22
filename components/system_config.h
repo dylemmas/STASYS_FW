@@ -18,6 +18,9 @@
 #define STASYS_BATTERY_MAX_VOLTAGE 4.2f
 #define STASYS_VOLTAGE_DIVIDER_RATIO 2.0f
 
+#define STASYS_AUTH_VERSION 3
+#define STASYS_AUTH_SALT_SIZE 32
+
 typedef struct {
     i2c_master_bus_handle_t bus;
     i2c_master_dev_handle_t mpu;

@@ -32,11 +32,16 @@ fragmented reads, multiple frames in one read, and resynchronization.
 
 ## Transport
 
-The firmware does not require Bluetooth link authentication/encryption or an
-application-level proof exchange. After connection it sends `READY v=2\n`, then
-streams binary sensor frames immediately. The receiver ignores the text greeting
-and synchronizes on the `AA BB` packet header. Host operating systems may still
-apply their own Bluetooth pairing policies.
+The firmware does not require Bluetooth link authentication/encryption, but it
+does require an application-level proof exchange. After connection it sends
+`READY v=3\n` followed by `AUTH <64-hex-nonce> <12-hex-mac>\n`. The receiver
+answers with `PROOF <64-hex-hmac>\n` and the firmware replies `OK\n`; only then
+are binary sensor frames streamed. The receiver performs this handshake
+automatically before synchronizing on the `AA BB` packet header. Host operating
+systems may still apply their own Bluetooth pairing policies.
+
+The full handshake, including the transcript layout and the shared salt, is
+documented in [../docs/STASYS_AUTH_PROTOCOL_PYTHON.md](../docs/STASYS_AUTH_PROTOCOL_PYTHON.md).
 
 ## Frame format
 
