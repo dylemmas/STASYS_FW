@@ -12,3 +12,13 @@ build/
 
 __pycache__/
 *.pyc
+
+# Private signing keys — never commit (see factory/README.md)
+factory/*.pem
+factory/*.key
+
+# Local tooling cache
+.ua/
+
+# Vendored duplicate checkout (contains its own credentials in CLAUDE.md)
+Firmware_STASYS32/

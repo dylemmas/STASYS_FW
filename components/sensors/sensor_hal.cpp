@@ -5,6 +5,8 @@
 #include <string.h>
 #include "esp_err.h"
 #include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 static const char *TAG = "sensors";
 
@@ -13,6 +15,39 @@ static int read_register(i2c_master_dev_handle_t device, uint8_t reg,
 {
     if (device == NULL || data == NULL || length == 0) return ESP_ERR_INVALID_ARG;
     return i2c_master_transmit_receive(device, &reg, 1, data, length, 20);
+}
+
+static int write_register(i2c_master_dev_handle_t device, uint8_t reg, uint8_t value);
+
+static int icm42688_read(staysys_hal_t *hal, int16_t raw[6])
+{
+    uint8_t data[12];
+    if (read_register(hal->mpu, 0x1f, data, sizeof(data)) != ESP_OK) {
+        return ESP_FAIL;
+    }
+    for (int i = 0; i < 6; ++i) {
+        raw[i] = (int16_t)((data[i * 2] << 8) | data[i * 2 + 1]);
+    }
+    return ESP_OK;
+}
+
+static esp_err_t icm42688_init(staysys_hal_t *hal)
+{
+    uint8_t who = 0;
+    if (read_register(hal->mpu, 0x75, &who, 1) != ESP_OK || who != STASYS_ICM_WHOAMI) {
+        return ESP_ERR_NOT_FOUND;
+    }
+    /* 1 kHz ODR, accel ±4 g (8192 LSB/g), gyro ±500 dps (65.5 LSB/dps). */
+    if (write_register(hal->mpu, 0x4f, 0x46) != ESP_OK ||   /* GYRO_CONFIG0: FS=±500 dps, ODR=1 kHz */
+        write_register(hal->mpu, 0x50, 0x46) != ESP_OK ||   /* ACCEL_CONFIG0: FS=±4 g, ODR=1 kHz */
+        write_register(hal->mpu, 0x4e, 0x0f) != ESP_OK) {   /* PWR_MGMT0: accel+gyro low-noise */
+        return ESP_FAIL;
+    }
+    vTaskDelay(pdMS_TO_TICKS(10));
+    hal->icm_present = true;
+    hal->imu_whoami = who;
+    ESP_LOGI(TAG, "ICM-42688-P detected (whoami=0x%02x)", who);
+    return ESP_OK;
 }
 
 static int write_register(i2c_master_dev_handle_t device, uint8_t reg, uint8_t value)
@@ -47,6 +82,8 @@ void staysys_sensors_deinit(staysys_hal_t *hal)
     }
     hal->initialized = false;
     hal->mpu_ready = false;
+    hal->icm_present = false;
+    hal->imu_whoami = 0;
     hal->qmc_present = false;
     hal->hmc_present = false;
 }
@@ -84,16 +121,27 @@ int staysys_sensors_init(staysys_hal_t *hal)
     if (err != ESP_OK) return fail(err);
     uint8_t who_am_i = 0;
     err = read_register(hal->mpu, 0x75, &who_am_i, 1);
-    if (err != ESP_OK || who_am_i != 0x68) {
-        err = err == ESP_OK ? ESP_ERR_NOT_FOUND : err;
+    if (err != ESP_OK) {
         return fail(err);
     }
-    if (write_register(hal->mpu, 0x6b, 0x00) != ESP_OK ||
-        write_register(hal->mpu, 0x1c, 0x08) != ESP_OK ||
-        write_register(hal->mpu, 0x1b, 0x08) != ESP_OK ||
-        write_register(hal->mpu, 0x1a, 0x00) != ESP_OK) {
-        err = ESP_FAIL;
-        return fail(err);
+    hal->imu_whoami = who_am_i;
+    if (who_am_i == STASYS_ICM_WHOAMI) {
+        err = icm42688_init(hal);
+        if (err != ESP_OK) {
+            return fail(err);
+        }
+    } else if (who_am_i == STASYS_MPU_WHOAMI) {
+        if (write_register(hal->mpu, 0x6b, 0x00) != ESP_OK ||
+            write_register(hal->mpu, 0x1c, 0x08) != ESP_OK ||
+            write_register(hal->mpu, 0x1b, 0x08) != ESP_OK ||
+            write_register(hal->mpu, 0x1a, 0x00) != ESP_OK) {
+            err = ESP_FAIL;
+            return fail(err);
+        }
+    } else {
+        ESP_LOGE(TAG, "unsupported IMU whoami=0x%02x (expected 0x%02x/0x%02x)",
+                 who_am_i, STASYS_MPU_WHOAMI, STASYS_ICM_WHOAMI);
+        return fail(ESP_ERR_NOT_FOUND);
     }
     hal->mpu_ready = true;
 
@@ -178,6 +226,9 @@ int staysys_mpu_read(staysys_hal_t *hal, int16_t raw[6])
 {
     if (hal == NULL || raw == NULL) return ESP_ERR_INVALID_ARG;
     if (!hal->initialized || !hal->mpu_ready || hal->mpu == NULL) return ESP_ERR_INVALID_STATE;
+    if (hal->icm_present) {
+        return icm42688_read(hal, raw);
+    }
     uint8_t data[14];
     if (read_register(hal->mpu, 0x3b, data, sizeof(data)) != ESP_OK) return ESP_FAIL;
     for (int i = 0; i < 3; ++i) raw[i] = (int16_t)((data[i * 2] << 8) | data[i * 2 + 1]);
@@ -231,7 +282,11 @@ int staysys_piezo_read(staysys_hal_t *hal, int *raw)
 {
     if (hal == NULL || raw == NULL) return ESP_ERR_INVALID_ARG;
     if (!hal->initialized || hal->adc1 == NULL) return ESP_ERR_INVALID_STATE;
-    return adc_oneshot_read(hal->adc1, hal->piezo_channel, raw);
+    esp_err_t err = adc_oneshot_read(hal->adc1, hal->piezo_channel, raw);
+    if (err != ESP_OK) return err;
+    if (*raw < 0) *raw = 0;
+    if (*raw > 4095) *raw = 4095;
+    return ESP_OK;
 }
 
 int staysys_battery_read(staysys_hal_t *hal, int *raw)

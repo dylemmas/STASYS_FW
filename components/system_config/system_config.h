@@ -9,6 +9,9 @@
 #define STASYS_I2C_SDA GPIO_NUM_21
 #define STASYS_I2C_SCL GPIO_NUM_22
 #define STASYS_MPU_ADDR 0x68
+#define STASYS_ICM_ADDR 0x68
+#define STASYS_ICM_WHOAMI 0x47
+#define STASYS_MPU_WHOAMI 0x68
 #define STASYS_QMC_ADDR 0x2c
 #define STASYS_HMC_ADDR 0x1e
 #define STASYS_OVERSAMPLE_LOOPS 10
@@ -28,6 +31,8 @@ typedef struct {
     adc_channel_t piezo_channel;
     bool initialized;
     bool mpu_ready;
+    bool icm_present;
+    uint8_t imu_whoami;
     bool qmc_present;
     bool hmc_present;
 } staysys_hal_t;

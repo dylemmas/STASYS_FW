@@ -15,6 +15,14 @@
 #include "esp_timer.h"
 #include "app_protocol.h"
 #include "sensor_hal.h"
+#include "shot_detector.h"
+#include "stasys_cmd.h"
+#include "stasys_cal.h"
+#include "stasys_analytics.h"
+
+#ifndef STASYS_DEBUG_SENS
+#define STASYS_DEBUG_SENS 0
+#endif
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -48,6 +56,28 @@ static void reset_spp_state(bool clear_handle)
     xEventGroupClearBits(app_events, BT_CONNECTED);
 }
 
+static void spp_send_shot_event(const staysys_shot_event_t *event)
+{
+    if (event == nullptr || !stasys_cmd_legacy_stream_enabled()) return;
+    uint8_t packet[STASYS_SHOT_PACKET_SIZE];
+    if (staysys_shot_packet_serialize(event, packet) != STASYS_SHOT_PACKET_SIZE) return;
+    if (spp_congested || (xEventGroupGetBits(app_events) & BT_CONNECTED) == 0) return;
+    uint32_t handle;
+    portENTER_CRITICAL(&spp_lock);
+    handle = spp_handle;
+    bool can_send = !spp_congested && handle != 0;
+    portEXIT_CRITICAL(&spp_lock);
+    if (!can_send) return;
+    if (!spp_write(handle, packet, sizeof(packet))) {
+        reset_spp_state(true);
+        esp_spp_disconnect(handle);
+        return;
+    }
+    ESP_LOGI(TAG, "SHOT n=%u piezo=%u ts=%lu",
+             (unsigned)event->shot_number, (unsigned)event->piezo_peak,
+             (unsigned long)event->timestamp_us);
+}
+
 static void spp_callback(esp_spp_cb_event_t event, esp_spp_cb_param_t *param)
 {
     switch (event) {
@@ -72,7 +102,7 @@ static void spp_callback(esp_spp_cb_event_t event, esp_spp_cb_param_t *param)
             esp_spp_disconnect(handle);
             break;
         }
-        static const uint8_t greeting[] = "READY v=2\n";
+        static const uint8_t greeting[] = "READY v=3\n";
         if (!spp_write(handle, greeting, sizeof(greeting) - 1)) {
             reset_spp_state(true);
             esp_spp_disconnect(handle);
@@ -85,6 +115,16 @@ static void spp_callback(esp_spp_cb_event_t event, esp_spp_cb_param_t *param)
         portENTER_CRITICAL(&spp_lock);
         if (param->cong.handle == spp_handle) spp_congested = param->cong.cong;
         portEXIT_CRITICAL(&spp_lock);
+        break;
+    case ESP_SPP_DATA_IND_EVT:
+        if (param->data_ind.status == ESP_SPP_SUCCESS) {
+            portENTER_CRITICAL(&spp_lock);
+            bool ours = spp_handle != 0 && param->data_ind.handle == spp_handle;
+            portEXIT_CRITICAL(&spp_lock);
+            if (ours) {
+                stasys_cmd_feed_rx(param->data_ind.data, (size_t)param->data_ind.len);
+            }
+        }
         break;
     case ESP_SPP_CLOSE_EVT: {
         uint32_t closed = param->close.handle;
@@ -122,16 +162,36 @@ static void bt_init(void)
     ESP_ERROR_CHECK(esp_bt_gap_set_scan_mode(ESP_BT_CONNECTABLE, ESP_BT_GENERAL_DISCOVERABLE));
 }
 
+static void spp_tx_task(void *)
+{
+    while (true) {
+        if ((xEventGroupGetBits(app_events) & BT_CONNECTED) && !spp_congested) {
+            uint32_t handle;
+            portENTER_CRITICAL(&spp_lock);
+            handle = spp_handle;
+            bool blocked = spp_congested;
+            portEXIT_CRITICAL(&spp_lock);
+            if (handle != 0 && !blocked) {
+                if (!stasys_cmd_tx_dequeue_and_write(handle, spp_write)) {
+                    /* queue empty or write failed */
+                }
+            }
+        }
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+}
+
 static void sensor_task(void *)
 {
         int16_t last_mpu[6] = {0};
+        int16_t cal_mpu[6] = {0};
         int16_t last_mag[3] = {0};
+        int16_t cal_mag[3] = {0};
         bool have_mpu = false;
     float previous[3] = {0};
+#if STASYS_DEBUG_SENS
     const int64_t diagnostic_interval_us = 500000;
     int64_t next_log_deadline = 0;
-    // Stage 1: full-rate monitoring of candidate pins GPIO32 (ADC1 ch4) and
-    // GPIO33 (ADC1 ch5), the only channels showing activity in the ADC scan.
     adc_oneshot_chan_cfg_t cand_config = {
         .atten = ADC_ATTEN_DB_11,
         .bitwidth = ADC_BITWIDTH_12,
@@ -140,6 +200,7 @@ static void sensor_task(void *)
     adc_oneshot_config_channel(sensors.adc1, ADC_CHANNEL_5, &cand_config);
     int diag_max_gpio32 = 0;
     int diag_max_gpio33 = 0;
+#endif
     while (true) {
         int64_t deadline = esp_timer_get_time() + STASYS_PACKET_PERIOD_US;
         have_mpu = false;
@@ -150,6 +211,7 @@ static void sensor_task(void *)
         int successful_mpu_reads = 0;
         uint16_t max_piezo = 0;
         for (int i = 0; i < STASYS_OVERSAMPLE_LOOPS; ++i) {
+#if STASYS_DEBUG_SENS
             int cand_sample = 0;
             if (adc_oneshot_read(sensors.adc1, ADC_CHANNEL_4, &cand_sample) == ESP_OK &&
                 cand_sample > diag_max_gpio32) {
@@ -160,20 +222,50 @@ static void sensor_task(void *)
                 cand_sample > diag_max_gpio33) {
                 diag_max_gpio33 = cand_sample;
             }
+#endif
             if (staysys_mpu_read(&sensors, last_mpu) != ESP_OK) {
                 esp_rom_delay_us(STASYS_SENSOR_DELAY_US);
                 continue;
             }
+            stasys_cal_apply_imu(last_mpu, cal_mpu);
+            stasys_analytics_push_imu(cal_mpu, &cal_mpu[3]);
             have_mpu = true;
             ++successful_mpu_reads;
             int piezo = 0;
-            if (staysys_piezo_read(&sensors, &piezo) == ESP_OK && piezo > max_piezo) {
-                max_piezo = (uint16_t)piezo;
+            staysys_piezo_read(&sensors, &piezo);
+            if (piezo > max_piezo) max_piezo = (uint16_t)piezo;
+            staysys_detector_sample_t det_sample = {
+                .timestamp_us = (uint32_t)esp_timer_get_time(),
+                .accel_x = cal_mpu[0],
+                .accel_y = cal_mpu[1],
+                .accel_z = cal_mpu[2],
+                .gyro_x = cal_mpu[3],
+                .gyro_y = cal_mpu[4],
+                .gyro_z = cal_mpu[5],
+                .piezo = (uint16_t)piezo,
+                .piezo_filtered = 0,
+                .valid = true,
+            };
+            staysys_shot_event_t shot_event;
+            if (staysys_shot_detector_process(&det_sample, &shot_event)) {
+                if (staysys_mag_read(&sensors, last_mag) == ESP_OK) {
+                    stasys_cal_apply_mag(last_mag, cal_mag);
+                    shot_event.mag_x = cal_mag[0];
+                    shot_event.mag_y = cal_mag[1];
+                    shot_event.mag_z = cal_mag[2];
+                }
+                spp_send_shot_event(&shot_event);
+                stasys_cmd_send_shot_framed(&shot_event);
+                stasys_pkt_shot_analytics_t analytics;
+                if (stasys_analytics_build_for_shot(shot_event.timestamp_us, shot_event.shot_number,
+                                                  &analytics)) {
+                    stasys_cmd_send_shot_analytics(&analytics);
+                }
             }
             float current[3] = {
-                last_mpu[0] / 8192.0f * 9.81f,
-                last_mpu[1] / 8192.0f * 9.81f,
-                last_mpu[2] / 8192.0f * 9.81f,
+                cal_mpu[0] / 8192.0f * 9.81f,
+                cal_mpu[1] / 8192.0f * 9.81f,
+                cal_mpu[2] / 8192.0f * 9.81f,
             };
             float jerk = fabsf(current[0] - previous[0]) +
                          fabsf(current[1] - previous[1]) +
@@ -183,12 +275,17 @@ static void sensor_task(void *)
                 memcpy(peak, current, sizeof(peak));
             }
             previous[0] = current[0]; previous[1] = current[1]; previous[2] = current[2];
-            gyro_sum[0] += last_mpu[3]; gyro_sum[1] += last_mpu[4]; gyro_sum[2] += last_mpu[5];
+            gyro_sum[0] += cal_mpu[3]; gyro_sum[1] += cal_mpu[4]; gyro_sum[2] += cal_mpu[5];
             esp_rom_delay_us(STASYS_SENSOR_DELAY_US);
         }
         if (!have_mpu || successful_mpu_reads == 0) continue;
         bool have_mag = staysys_mag_read(&sensors, last_mag) == ESP_OK;
-        if (!have_mag) memset(last_mag, 0, sizeof(last_mag));
+        if (!have_mag) {
+            memset(last_mag, 0, sizeof(last_mag));
+            memset(cal_mag, 0, sizeof(cal_mag));
+        } else {
+            stasys_cal_apply_mag(last_mag, cal_mag);
+        }
         float gyro[3] = {
             (gyro_sum[0] / (float)successful_mpu_reads) / 65.5f * 0.0174533f,
             (gyro_sum[1] / (float)successful_mpu_reads) / 65.5f * 0.0174533f,
@@ -197,9 +294,10 @@ static void sensor_task(void *)
         staysys_packet_payload_t payload = {
             .ax = peak[0], .ay = peak[1], .az = peak[2],
             .gx = gyro[0], .gy = gyro[1], .gz = gyro[2],
-            .mag_x = last_mag[0], .mag_y = last_mag[1], .mag_z = last_mag[2],
+            .mag_x = cal_mag[0], .mag_y = cal_mag[1], .mag_z = cal_mag[2],
             .piezo = max_piezo, .battery = battery_percentage,
         };
+#if STASYS_DEBUG_SENS
         int64_t now = esp_timer_get_time();
         if (now >= next_log_deadline) {
             ESP_LOGI(TAG, "SENS accel[m/s2]=(%.3f,%.3f,%.3f) gyro[rad/s]=(%.3f,%.3f,%.3f) mag[raw]=(%d,%d,%d) piezo[raw]=%u",
@@ -275,9 +373,11 @@ static void sensor_task(void *)
             }
             next_log_deadline = now + diagnostic_interval_us;
         }
+#endif
         uint8_t packet[STASYS_PACKET_SIZE];
         staysys_packet_serialize(&payload, packet);
-        if (!spp_congested && (xEventGroupGetBits(app_events) & BT_CONNECTED)) {
+        if (stasys_cmd_legacy_stream_enabled() && !spp_congested &&
+            (xEventGroupGetBits(app_events) & BT_CONNECTED)) {
             uint32_t handle;
             portENTER_CRITICAL(&spp_lock);
             handle = spp_handle;
@@ -308,6 +408,7 @@ static void battery_task(void *)
         if (successful > 0) {
             float voltage = (sum / (float)successful) / 4095.0f * 3.3f * STASYS_VOLTAGE_DIVIDER_RATIO;
             battery_percentage = (uint8_t)staysys_battery_percentage(voltage);
+            stasys_cmd_set_battery_percent(battery_percentage);
         }
         vTaskDelay(pdMS_TO_TICKS(2000));
     }
@@ -326,10 +427,18 @@ extern "C" void app_main(void)
     spp_tx_mutex = xSemaphoreCreateMutex();
     if (spp_tx_mutex == NULL) abort();
     ESP_ERROR_CHECK(staysys_sensors_init(&sensors));
+    stasys_cal_bind_hal(&sensors);
+    stasys_cal_init();
+    stasys_analytics_init();
+    stasys_cal_set_mag_present(sensors.qmc_present || sensors.hmc_present);
+    staysys_shot_detector_init();
+    stasys_cmd_init();
+    stasys_cmd_set_mpu_whoami(sensors.imu_whoami);
     bt_init();
     TaskHandle_t sensor_handle = NULL;
     TaskHandle_t battery_handle = NULL;
     if (xTaskCreatePinnedToCore(sensor_task, "sensor", 6144, NULL, 1, &sensor_handle, 1) != pdPASS || sensor_handle == NULL) abort();
     if (xTaskCreatePinnedToCore(battery_task, "battery", 3072, NULL, 1, &battery_handle, 0) != pdPASS || battery_handle == NULL) abort();
+    if (xTaskCreatePinnedToCore(spp_tx_task, "spp_tx", 3072, NULL, 1, NULL, 0) != pdPASS) abort();
     ESP_LOGI(TAG, "native ESP-IDF firmware started");
 }

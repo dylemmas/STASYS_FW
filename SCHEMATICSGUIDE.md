@@ -74,3 +74,10 @@ The firmware samples the analog signal on GPIO35 but does **not** define the pie
 ## Source of truth and maintenance
 
 Assignments are defined in `components/system_config.h` (also mirrored at `components/system_config/system_config.h`) and ADC channels / configuration are set in `components/sensors/sensor_hal.cpp`. Keep this guide synchronized if those assignments change. Firmware values describe software expectations; they do not validate the physical circuit or replace component datasheets.
+
+## Production PCB (SMD)
+
+For KiCad agents and market-ready layout, see **hardware/stasys-v2/**:
+
+- [hardware/stasys-v2/BOM.md](hardware/stasys-v2/BOM.md) — BOM with BV-PROD (ESP32-WROOM-32E-N16R8 + ICM-42688-P) and BV-BRINGUP (MPU-6050).
+- [hardware/stasys-v2/KICAD_SCHEMATIC_GUIDE.md](hardware/stasys-v2/KICAD_SCHEMATIC_GUIDE.md) — hierarchical sheets, net names, wiring, layout rules.
