@@ -25,7 +25,7 @@ pio run -t upload && pio device monitor -b 115200
 
 For a specific Windows COM port, add `--upload-port COMx` to the upload command and `--port COMx` to the monitor command. The configured monitor speed is 115200 baud.
 
-Host-side protocol tests live in `test/` and run with `python -m unittest discover -s test` from the repository root (21 tests). They run on the desktop; do not assume ESP32 hardware-dependent sensor code will run there.
+Host-side protocol tests live in `test/` and run with `python -m unittest discover -s test` from the repository root (42 tests). They run on the desktop; do not assume ESP32 hardware-dependent sensor code will run there.
 
 The project can also be opened as a native ESP-IDF project because the root `CMakeLists.txt` calls the ESP-IDF project CMake integration, but `platformio.ini` is the checked-in build configuration and pins the Espressif32 platform version (`6.12.0`).
 
