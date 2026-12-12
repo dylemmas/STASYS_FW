@@ -1,5 +1,12 @@
 # STASYS Bluetooth packet guide
 
+**Full parsing guides (auth + v1/v2 telemetry + framed protocol):**
+
+- Python / desktop: [../docs/STASYS_PARSING_GUIDE_PYTHON.md](../docs/STASYS_PARSING_GUIDE_PYTHON.md)
+- Android / Flutter: [../docs/STASYS_PARSING_GUIDE_ANDROID.md](../docs/STASYS_PARSING_GUIDE_ANDROID.md)
+
+This file focuses on legacy **36-byte `AA BB`** frames and CLI usage. See the guides above for `AA BC` (v2), `AA 55` (commands/events), and interleaved SPP parsing.
+
 `stasys_packet.py` is a reference decoder for the firmware's Bluetooth Classic
 Serial Port Profile (SPP) stream. It can decode offline captures or read live
 from a Windows Bluetooth outgoing COM port. The live mode requires `pyserial`.
@@ -73,6 +80,8 @@ The header and checksum byte are not included in the XOR. Reject a frame with
 a wrong header, wrong length, or wrong checksum.
 
 ## Android implementation notes
+
+See [../docs/STASYS_PARSING_GUIDE_ANDROID.md](../docs/STASYS_PARSING_GUIDE_ANDROID.md) for v2, framed protocol, and demux. Below: v1-only quick reference.
 
 Use a persistent `ByteArray` or ring buffer. Append every received SPP chunk,
 search for `AA BB`, wait until 36 bytes are available, validate the checksum,

@@ -16,6 +16,7 @@ typedef struct {
     bool in_window;
     uint8_t window_pass_count;
     uint32_t window_start_us;
+    uint32_t window_start_seq;
     uint16_t shot_peaks[10];
     uint8_t shot_peak_count;
     float piezo_filter;
@@ -164,6 +165,7 @@ bool staysys_shot_detector_process(const staysys_detector_sample_t *sample,
             s_state.in_window = true;
             s_state.window_pass_count = 0;
             s_state.window_start_us = sample->timestamp_us;
+            s_state.window_start_seq = sample->sample_seq;
             s_state.max_piezo = sample->piezo;
             s_state.max_accel[0] = sample->accel_x;
             s_state.max_accel[1] = sample->accel_y;
@@ -211,6 +213,8 @@ bool staysys_shot_detector_process(const staysys_detector_sample_t *sample,
     if (event_out != NULL) {
         memset(event_out, 0, sizeof(*event_out));
         event_out->timestamp_us = sample->timestamp_us;
+        event_out->break_timestamp_us = s_state.window_start_us;
+        event_out->break_sample_seq = s_state.window_start_seq;
         event_out->shot_number = s_state.shot_count;
         event_out->piezo_peak = s_state.max_piezo;
         event_out->accel_peak_x = s_state.max_accel[0];

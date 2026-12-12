@@ -5,6 +5,8 @@ Bluetooth SPP stays open (`ESP_SPP_SEC_NONE`); only authenticated clients get te
 
 For Python receivers and host tooling, see [STASYS_AUTH_PROTOCOL_PYTHON.md](STASYS_AUTH_PROTOCOL_PYTHON.md).
 
+After authentication, binary parsing (telemetry v1/v2, framed events, demux): [STASYS_PARSING_GUIDE_ANDROID.md](STASYS_PARSING_GUIDE_ANDROID.md) (this doc’s audience) and [STASYS_PARSING_GUIDE_PYTHON.md](STASYS_PARSING_GUIDE_PYTHON.md).
+
 ## Handshake lines
 
 All text lines end with `\n`. A trailing `\r` is ignored.

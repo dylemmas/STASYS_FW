@@ -41,6 +41,15 @@ class HostProtoHelperTest(unittest.TestCase):
         self.assertEqual(out["mean_accel_z_mg"], -40)
         self.assertEqual(out["window_samples"], 200)
 
+    def test_shot_detected_decode_break_timing(self):
+        payload = bytearray(40)
+        struct_mod = __import__("struct")
+        struct_mod.pack_into("<III IHH", payload, 0, 9000, 5000, 42, 7, 1, 800)
+        out = proto.decode_shot_detected(bytes(payload))
+        self.assertEqual(out["break_timestamp_us"], 5000)
+        self.assertEqual(out["break_sample_seq"], 42)
+        self.assertEqual(out["packet_seq_at_confirm"], 7)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -8,6 +8,8 @@ This is the Python companion to [STASYS_AUTH_PROTOCOL.md](STASYS_AUTH_PROTOCOL.m
 which is the canonical wire spec. The Android guide lists Dart snippets; this one
 lists Python. The two describe the same bytes.
 
+**Post-auth binary parsing** (telemetry `AA BB` / `AA BC`, framed `AA 55`, shot timing): [STASYS_PARSING_GUIDE_PYTHON.md](STASYS_PARSING_GUIDE_PYTHON.md). Android twin: [STASYS_PARSING_GUIDE_ANDROID.md](STASYS_PARSING_GUIDE_ANDROID.md).
+
 > **A working implementation already exists.** [tools/stasys_packet.py](../tools/stasys_packet.py)
 > implements this entire protocol — handshake, transcript, proof, frame parsing —
 > and is covered by [test/test_stasys_packet.py](../test/test_stasys_packet.py).

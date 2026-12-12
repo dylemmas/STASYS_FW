@@ -12,6 +12,7 @@ extern "C" {
 
 typedef struct {
     uint32_t timestamp_us;
+    uint32_t sample_seq;
     int16_t  accel_x;
     int16_t  accel_y;
     int16_t  accel_z;
@@ -32,6 +33,9 @@ typedef struct {
 
 typedef struct {
     uint32_t timestamp_us;
+    uint32_t break_timestamp_us;
+    uint32_t break_sample_seq;
+    uint32_t packet_seq_at_confirm;
     uint16_t shot_number;
     uint16_t piezo_peak;
     int16_t  accel_peak_x;

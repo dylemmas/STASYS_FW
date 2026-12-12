@@ -31,11 +31,20 @@ from dataclasses import asdict, dataclass
 from typing import Iterable
 
 HEADER = b"\xAA\xBB"
+HEADER_V2 = b"\xAA\xBC"
+HEADER_FRAMED = b"\xAA\x55"
+FRAMED_SYNC = HEADER_FRAMED
+EVT_SHOT_DETECTED = 0x12
 FRAME_SIZE = 36
+FRAME_V2_SIZE = 44
 CHECKSUM_OFFSET = 35
+CHECKSUM_V2_OFFSET = 43
 PAYLOAD_FORMAT = "<6f3hHB"
+PAYLOAD_V2_SENSOR_FORMAT = "<6f"
+PAYLOAD_V2_TAIL_FORMAT = "<3hHB"
+PAYLOAD_V2_META_FORMAT = "<2I"
 PAYLOAD_SIZE = struct.calcsize(PAYLOAD_FORMAT)
-MAX_BUFFER_SIZE = FRAME_SIZE * 4
+MAX_BUFFER_SIZE = max(FRAME_SIZE, FRAME_V2_SIZE) * 4
 
 AUTH_VERSION = 3
 AUTH_DOMAIN = b"STASYS-AUTH/v3"
@@ -88,6 +97,8 @@ class Packet:
     mag_z: int
     piezo: int
     battery: int
+    packet_seq: int | None = None
+    timestamp_us: int | None = None
 
 
 def checksum(frame_without_checksum: bytes) -> int:
@@ -127,6 +138,73 @@ def parse_packet(frame: bytes) -> Packet:
     return Packet(*values)
 
 
+def checksum_v2(frame_without_checksum: bytes) -> int:
+    if len(frame_without_checksum) != CHECKSUM_V2_OFFSET:
+        raise ValueError("expected 43 bytes before checksum")
+    result = 0
+    for value in frame_without_checksum[2:]:
+        result ^= value
+    return result
+
+
+def parse_packet_v2(frame: bytes) -> Packet:
+    """Parse and validate exactly one 44-byte telemetry v2 frame (AA BC)."""
+    if len(frame) != FRAME_V2_SIZE:
+        raise PacketParseError(f"expected {FRAME_V2_SIZE} bytes, got {len(frame)}")
+    if frame[:2] != HEADER_V2:
+        raise PacketParseError("invalid v2 packet header")
+    expected = checksum_v2(frame[:CHECKSUM_V2_OFFSET])
+    if frame[CHECKSUM_V2_OFFSET] != expected:
+        raise PacketParseError(
+            f"invalid v2 checksum: expected 0x{expected:02x}, "
+            f"got 0x{frame[CHECKSUM_V2_OFFSET]:02x}"
+        )
+    packet_seq, timestamp_us = struct.unpack_from(PAYLOAD_V2_META_FORMAT, frame, 2)
+    ax, ay, az, gx, gy, gz = struct.unpack_from(PAYLOAD_V2_SENSOR_FORMAT, frame, 10)
+    mag_x, mag_y, mag_z, piezo, battery = struct.unpack_from(PAYLOAD_V2_TAIL_FORMAT, frame, 34)
+    return Packet(
+        ax, ay, az, gx, gy, gz,
+        mag_x, mag_y, mag_z, piezo, battery,
+        packet_seq=packet_seq,
+        timestamp_us=timestamp_us,
+    )
+
+
+def encode_packet_v2(
+    packet_seq: int,
+    timestamp_us: int,
+    packet: Packet,
+) -> bytes:
+    """Serialize telemetry v2 (AA BC) matching firmware staysys_packet_v2_serialize."""
+    frame = bytearray(FRAME_V2_SIZE)
+    frame[0:2] = HEADER_V2
+    struct.pack_into("<I", frame, 2, packet_seq & 0xFFFFFFFF)
+    struct.pack_into("<I", frame, 6, timestamp_us & 0xFFFFFFFF)
+    struct.pack_into(
+        PAYLOAD_V2_SENSOR_FORMAT,
+        frame,
+        10,
+        packet.ax,
+        packet.ay,
+        packet.az,
+        packet.gx,
+        packet.gy,
+        packet.gz,
+    )
+    struct.pack_into(
+        PAYLOAD_V2_TAIL_FORMAT,
+        frame,
+        34,
+        packet.mag_x,
+        packet.mag_y,
+        packet.mag_z,
+        packet.piezo,
+        packet.battery,
+    )
+    frame[CHECKSUM_V2_OFFSET] = checksum_v2(bytes(frame[:CHECKSUM_V2_OFFSET]))
+    return bytes(frame)
+
+
 class PacketParser:
     """Incrementally recover valid packets from arbitrary SPP byte chunks."""
 
@@ -138,6 +216,7 @@ class PacketParser:
         self.discarded_bytes = 0
         self.checksum_errors = 0
         self.invalid_frames = 0
+        self.pending_shot_events: list[dict] = []
 
     def feed(self, chunk: bytes | bytearray | memoryview) -> list[Packet]:
         """Add bytes and return every complete valid packet now available."""
@@ -149,34 +228,72 @@ class PacketParser:
 
         packets: list[Packet] = []
         while True:
-            start = self._buffer.find(HEADER)
-            if start < 0:
-                # Keep a possible first header byte for a split AA BB header.
-                keep = 1 if self._buffer[-1:] == HEADER[:1] else 0
-                self.discarded_bytes += len(self._buffer) - keep
-                if keep:
-                    del self._buffer[:-1]
-                else:
+            if not self._buffer or self._buffer[0] != HEADER[:1]:
+                start = -1
+                for idx, byte in enumerate(self._buffer):
+                    if byte == HEADER[0]:
+                        start = idx
+                        break
+                if start < 0:
+                    self.discarded_bytes += len(self._buffer)
                     self._buffer.clear()
+                    break
+                if start:
+                    del self._buffer[:start]
+                    self.discarded_bytes += start
+            if len(self._buffer) < 2:
                 break
-            if start:
-                del self._buffer[:start]
-                self.discarded_bytes += start
-            if len(self._buffer) < FRAME_SIZE:
+            if self._buffer[1] == HEADER_FRAMED[1]:
+                from tools import stasys_proto as proto
+
+                if len(self._buffer) < 5:
+                    break
+                payload_len = self._buffer[3] | (self._buffer[4] << 8)
+                if payload_len > proto.MAX_PAYLOAD:
+                    del self._buffer[0]
+                    self.discarded_bytes += 1
+                    continue
+                frame_len = 7 + payload_len
+                if len(self._buffer) < frame_len:
+                    break
+                crc_body = bytes(self._buffer[2 : 5 + payload_len])
+                crc_rx = self._buffer[5 + payload_len] | (
+                    self._buffer[6 + payload_len] << 8
+                )
+                if proto.crc16_ccitt(crc_body) != crc_rx:
+                    del self._buffer[0]
+                    self.discarded_bytes += 1
+                    self.checksum_errors += 1
+                    continue
+                pkt_type = self._buffer[2]
+                payload = bytes(self._buffer[5 : 5 + payload_len])
+                if pkt_type == EVT_SHOT_DETECTED and len(payload) >= 40:
+                    self.pending_shot_events.append(proto.decode_shot_detected(payload))
+                del self._buffer[:frame_len]
+                continue
+            if self._buffer[1] == HEADER[1]:
+                frame_size = FRAME_SIZE
+                parse_fn = parse_packet
+            elif self._buffer[1] == HEADER_V2[1]:
+                frame_size = FRAME_V2_SIZE
+                parse_fn = parse_packet_v2
+            else:
+                del self._buffer[0]
+                self.discarded_bytes += 1
+                continue
+            if len(self._buffer) < frame_size:
                 break
-            candidate = bytes(self._buffer[:FRAME_SIZE])
+            candidate = bytes(self._buffer[:frame_size])
             try:
-                packet = parse_packet(candidate)
+                packet = parse_fn(candidate)
             except PacketParseError as error:
                 self.invalid_frames += 1
                 if "checksum" in str(error):
                     self.checksum_errors += 1
-                # Advance one byte so an embedded AA BB can become the next
-                # candidate, including when a corrupt frame contains a header.
                 del self._buffer[0]
                 self.discarded_bytes += 1
                 continue
-            del self._buffer[:FRAME_SIZE]
+            del self._buffer[:frame_size]
             packets.append(packet)
         return packets
 

@@ -9,6 +9,7 @@ from tools.stasys_packet import (
     AUTH_TRANSCRIPT_SIZE,
     DEV_AUTH_SALT,
     FRAME_SIZE,
+    FRAME_V2_SIZE,
     Packet,
     PacketParser,
     PacketParseError,
@@ -17,7 +18,9 @@ from tools.stasys_packet import (
     auth_proof,
     auth_transcript,
     encode_packet,
+    encode_packet_v2,
     parse_packet,
+    parse_packet_v2,
 )
 
 REFERENCE_MAC = bytes([0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF])
@@ -98,6 +101,21 @@ class PacketTests(unittest.TestCase):
         packet = Packet(math.nan, 1, 2, 3, 4, 5, 1, 2, 3, 4, 5)
         decoded = parse_packet(encode_packet(packet))
         self.assertTrue(math.isnan(decoded.ax))
+
+    def test_v2_round_trip_and_parser(self):
+        base = Packet(
+            ax=1.0, ay=2.0, az=3.0, gx=0.1, gy=0.2, gz=0.3,
+            mag_x=1, mag_y=2, mag_z=3, piezo=100, battery=90,
+        )
+        frame = encode_packet_v2(7, 50000, base)
+        self.assertEqual(len(frame), FRAME_V2_SIZE)
+        decoded = parse_packet_v2(frame)
+        self.assertEqual(decoded.packet_seq, 7)
+        self.assertEqual(decoded.timestamp_us, 50000)
+        parser = PacketParser()
+        pkts = parser.feed(frame)
+        self.assertEqual(len(pkts), 1)
+        self.assertEqual(pkts[0].packet_seq, 7)
 
 
 class FakeSerial:

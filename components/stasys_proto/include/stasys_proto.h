@@ -7,7 +7,7 @@
 #define STAYSYS_SYNC_BYTE_0     0xAAu
 #define STAYSYS_SYNC_BYTE_1     0x55u
 #define STAYSYS_MAX_PAYLOAD_SIZE 64u
-#define STAYSYS_MAX_PACKET_SIZE  (6u + STAYSYS_MAX_PAYLOAD_SIZE)
+#define STAYSYS_MAX_PACKET_SIZE  (7u + STAYSYS_MAX_PAYLOAD_SIZE)
 
 #define STAYSYS_PKT_CMD_START_SESSION  0x01u
 #define STAYSYS_PKT_CMD_STOP_SESSION   0x02u
@@ -37,6 +37,8 @@
 #define STAYSYS_FEATURE_CALIBRATED       0x0080u
 #define STAYSYS_FEATURE_SHOT_EVENTS    0x0100u
 #define STAYSYS_FEATURE_SHOT_ANALYTICS 0x0200u
+#define STAYSYS_FEATURE_TELEMETRY_V2   0x0400u
+#define STAYSYS_FEATURE_SHOT_TIMING    0x0800u
 
 #pragma pack(push, 1)
 
@@ -58,6 +60,9 @@ typedef struct {
 
 typedef struct {
     uint32_t timestamp_us;
+    uint32_t break_timestamp_us;
+    uint32_t break_sample_seq;
+    uint32_t packet_seq_at_confirm;
     uint16_t shot_number;
     uint16_t piezo_peak;
     int16_t  accel_peak_x;

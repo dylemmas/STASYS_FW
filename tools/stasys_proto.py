@@ -33,6 +33,8 @@ FEATURE_LEGACY_STREAM = 0x0040
 FEATURE_CALIBRATED = 0x0080
 FEATURE_SHOT_EVENTS = 0x0100
 FEATURE_SHOT_ANALYTICS = 0x0200
+FEATURE_TELEMETRY_V2 = 0x0400
+FEATURE_SHOT_TIMING = 0x0800
 
 
 def crc16_ccitt(data: bytes) -> int:
@@ -70,6 +72,47 @@ def decode_stream(buffer: bytes):
             continue
         yield pkt_type, payload
         index += 7 + length
+
+
+def decode_shot_detected(payload: bytes):
+    (
+        ts,
+        break_ts,
+        break_seq,
+        pkt_seq_confirm,
+        shot,
+        piezo_peak,
+        ax,
+        ay,
+        az,
+        gx,
+        gy,
+        gz,
+        mx,
+        my,
+        mz,
+        recoil_axis,
+        recoil_sign,
+    ) = struct.unpack("<III IHHhhhhhhhhhbb", payload[:40])
+    return {
+        "timestamp_us": ts,
+        "break_timestamp_us": break_ts,
+        "break_sample_seq": break_seq,
+        "packet_seq_at_confirm": pkt_seq_confirm,
+        "shot_number": shot,
+        "piezo_peak": piezo_peak,
+        "accel_peak_x": ax,
+        "accel_peak_y": ay,
+        "accel_peak_z": az,
+        "gyro_peak_x": gx,
+        "gyro_peak_y": gy,
+        "gyro_peak_z": gz,
+        "mag_x": mx,
+        "mag_y": my,
+        "mag_z": mz,
+        "recoil_axis": recoil_axis,
+        "recoil_sign": recoil_sign,
+    }
 
 
 def decode_shot_analytics(payload: bytes):

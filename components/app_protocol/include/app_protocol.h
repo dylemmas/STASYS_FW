@@ -9,6 +9,9 @@
 #define STASYS_PACKET_HEADER_0 0xAAu
 #define STASYS_PACKET_HEADER_1 0xBBu
 
+#define STASYS_PACKET_V2_SIZE 44u
+#define STASYS_PACKET_V2_HEADER_1 0xBCu
+
 #define STASYS_SHOT_PACKET_HEADER_0 0xAAu
 #define STASYS_SHOT_PACKET_HEADER_1 0xCCu
 #define STASYS_SHOT_PACKET_SIZE 31u
@@ -45,6 +48,10 @@ extern "C" {
 
 size_t staysys_packet_serialize(const staysys_packet_payload_t *payload,
                                 uint8_t output[STASYS_PACKET_SIZE]);
+
+size_t staysys_packet_v2_serialize(uint32_t packet_seq, uint32_t timestamp_us,
+                                   const staysys_packet_payload_t *payload,
+                                   uint8_t output[STASYS_PACKET_V2_SIZE]);
 
 size_t staysys_shot_packet_serialize(const staysys_shot_event_t *event,
                                      uint8_t output[STASYS_SHOT_PACKET_SIZE]);

@@ -448,13 +448,15 @@ static void spp_tx_task(void *)
     }
 }
 
+static uint32_t s_imu_sample_seq;
+static uint32_t s_telemetry_packet_seq;
+
 static void sensor_task(void *)
 {
         int16_t last_mpu[6] = {0};
         int16_t cal_mpu[6] = {0};
         int16_t last_mag[3] = {0};
         int16_t cal_mag[3] = {0};
-        bool have_mpu = false;
     float previous[3] = {0};
 #if STASYS_DEBUG_SENS
     const int64_t diagnostic_interval_us = 500000;
@@ -462,7 +464,7 @@ static void sensor_task(void *)
 #endif
     while (true) {
         int64_t deadline = esp_timer_get_time() + STASYS_PACKET_PERIOD_US;
-        have_mpu = false;
+        const uint32_t frame_packet_seq = s_telemetry_packet_seq;
 
         float peak[3] = {0};
         float max_jerk = -1.0f;
@@ -476,13 +478,14 @@ static void sensor_task(void *)
             }
             stasys_cal_apply_imu(last_mpu, cal_mpu);
             stasys_analytics_push_imu(cal_mpu, &cal_mpu[3]);
-            have_mpu = true;
             ++successful_mpu_reads;
+            const uint32_t sample_seq = s_imu_sample_seq++;
             int piezo = 0;
             staysys_piezo_read(&sensors, &piezo);
             if (piezo > max_piezo) max_piezo = (uint16_t)piezo;
             staysys_detector_sample_t det_sample = {
                 .timestamp_us = (uint32_t)esp_timer_get_time(),
+                .sample_seq = sample_seq,
                 .accel_x = cal_mpu[0],
                 .accel_y = cal_mpu[1],
                 .accel_z = cal_mpu[2],
@@ -495,6 +498,7 @@ static void sensor_task(void *)
             };
             staysys_shot_event_t shot_event;
             if (staysys_shot_detector_process(&det_sample, &shot_event)) {
+                shot_event.packet_seq_at_confirm = frame_packet_seq;
                 if (staysys_mag_read(&sensors, last_mag) == ESP_OK) {
                     stasys_cal_apply_mag(last_mag, cal_mag);
                     shot_event.mag_x = cal_mag[0];
@@ -510,9 +514,9 @@ static void sensor_task(void *)
                 }
             }
             float current[3] = {
-                cal_mpu[0] / 8192.0f * 9.81f,
-                cal_mpu[1] / 8192.0f * 9.81f,
-                cal_mpu[2] / 8192.0f * 9.81f,
+                cal_mpu[0] / STASYS_ACCEL_LSB_PER_G * STASYS_GRAVITY_MPS2,
+                cal_mpu[1] / STASYS_ACCEL_LSB_PER_G * STASYS_GRAVITY_MPS2,
+                cal_mpu[2] / STASYS_ACCEL_LSB_PER_G * STASYS_GRAVITY_MPS2,
             };
             float jerk = fabsf(current[0] - previous[0]) +
                          fabsf(current[1] - previous[1]) +
@@ -525,7 +529,7 @@ static void sensor_task(void *)
             gyro_sum[0] += cal_mpu[3]; gyro_sum[1] += cal_mpu[4]; gyro_sum[2] += cal_mpu[5];
             esp_rom_delay_us(STASYS_SENSOR_DELAY_US);
         }
-        if (!have_mpu || successful_mpu_reads == 0) continue;
+        if (successful_mpu_reads == 0) continue;
         bool have_mag = staysys_mag_read(&sensors, last_mag) == ESP_OK;
         if (!have_mag) {
             memset(last_mag, 0, sizeof(last_mag));
@@ -533,10 +537,15 @@ static void sensor_task(void *)
         } else {
             stasys_cal_apply_mag(last_mag, cal_mag);
         }
+        float last_gyro[3] = {
+            (float)cal_mpu[3] / STASYS_GYRO_LSB_PER_DPS * STASYS_DEG2RAD,
+            (float)cal_mpu[4] / STASYS_GYRO_LSB_PER_DPS * STASYS_DEG2RAD,
+            (float)cal_mpu[5] / STASYS_GYRO_LSB_PER_DPS * STASYS_DEG2RAD,
+        };
         float gyro[3] = {
-            (gyro_sum[0] / (float)successful_mpu_reads) / 65.5f * 0.0174533f,
-            (gyro_sum[1] / (float)successful_mpu_reads) / 65.5f * 0.0174533f,
-            (gyro_sum[2] / (float)successful_mpu_reads) / 65.5f * 0.0174533f,
+            (gyro_sum[0] / (float)successful_mpu_reads) / STASYS_GYRO_LSB_PER_DPS * STASYS_DEG2RAD,
+            (gyro_sum[1] / (float)successful_mpu_reads) / STASYS_GYRO_LSB_PER_DPS * STASYS_DEG2RAD,
+            (gyro_sum[2] / (float)successful_mpu_reads) / STASYS_GYRO_LSB_PER_DPS * STASYS_DEG2RAD,
         };
         staysys_packet_payload_t payload = {
             .ax = peak[0], .ay = peak[1], .az = peak[2],
@@ -581,19 +590,43 @@ static void sensor_task(void *)
             next_log_deadline = now + diagnostic_interval_us;
         }
 #endif
-        uint8_t packet[STASYS_PACKET_SIZE];
-        staysys_packet_serialize(&payload, packet);
+        const uint32_t frame_timestamp_us = (uint32_t)esp_timer_get_time();
         EventBits_t link_bits = xEventGroupGetBits(app_events);
-        if (stasys_cmd_legacy_stream_enabled() && !spp_congested &&
-            (link_bits & (BT_CONNECTED | BT_AUTHENTICATED)) == (BT_CONNECTED | BT_AUTHENTICATED)) {
+        const bool link_up =
+            (link_bits & (BT_CONNECTED | BT_AUTHENTICATED)) == (BT_CONNECTED | BT_AUTHENTICATED);
+        if (link_up && !spp_congested) {
             uint32_t handle;
             portENTER_CRITICAL(&spp_lock);
             handle = spp_handle;
             bool can_send = !spp_congested && handle != 0;
             portEXIT_CRITICAL(&spp_lock);
-            if (can_send && !spp_write(handle, packet, sizeof(packet))) {
-                reset_spp_state(true);
-                esp_spp_disconnect(handle);
+            if (can_send) {
+                bool send_ok = true;
+                if (stasys_cmd_telemetry_bb_enabled()) {
+                    uint8_t packet[STASYS_PACKET_SIZE];
+                    staysys_packet_serialize(&payload, packet);
+                    if (!spp_write(handle, packet, sizeof(packet))) {
+                        send_ok = false;
+                    }
+                }
+                if (send_ok && stasys_cmd_telemetry_bc_enabled()) {
+                    staysys_packet_payload_t payload_v2 = payload;
+                    payload_v2.gx = last_gyro[0];
+                    payload_v2.gy = last_gyro[1];
+                    payload_v2.gz = last_gyro[2];
+                    uint8_t packet_v2[STASYS_PACKET_V2_SIZE];
+                    staysys_packet_v2_serialize(frame_packet_seq, frame_timestamp_us, &payload_v2,
+                                               packet_v2);
+                    if (!spp_write(handle, packet_v2, sizeof(packet_v2))) {
+                        send_ok = false;
+                    }
+                }
+                if (!send_ok) {
+                    reset_spp_state(true);
+                    esp_spp_disconnect(handle);
+                } else if (stasys_cmd_telemetry_bb_enabled() || stasys_cmd_telemetry_bc_enabled()) {
+                    s_telemetry_packet_seq++;
+                }
             }
         }
         int64_t remaining = deadline - esp_timer_get_time();

@@ -60,6 +60,31 @@ size_t staysys_packet_serialize(const staysys_packet_payload_t *payload,
     return STASYS_PACKET_SIZE;
 }
 
+size_t staysys_packet_v2_serialize(uint32_t packet_seq, uint32_t timestamp_us,
+                                   const staysys_packet_payload_t *payload,
+                                   uint8_t output[STASYS_PACKET_V2_SIZE])
+{
+    if (payload == NULL || output == NULL) return 0;
+    output[0] = STASYS_PACKET_HEADER_0;
+    output[1] = STASYS_PACKET_V2_HEADER_1;
+    put_u32_le(&output[2], packet_seq);
+    put_u32_le(&output[6], timestamp_us);
+    put_f32_le(&output[10], payload->ax);
+    put_f32_le(&output[14], payload->ay);
+    put_f32_le(&output[18], payload->az);
+    put_f32_le(&output[22], payload->gx);
+    put_f32_le(&output[26], payload->gy);
+    put_f32_le(&output[30], payload->gz);
+    put_i16_le(&output[34], payload->mag_x);
+    put_i16_le(&output[36], payload->mag_y);
+    put_i16_le(&output[38], payload->mag_z);
+    put_u16_le(&output[40], payload->piezo);
+    output[42] = payload->battery;
+    output[43] = 0;
+    for (size_t i = 2; i < 43; ++i) output[43] ^= output[i];
+    return STASYS_PACKET_V2_SIZE;
+}
+
 size_t staysys_shot_packet_serialize(const staysys_shot_event_t *event,
                                      uint8_t output[STASYS_SHOT_PACKET_SIZE])
 {
