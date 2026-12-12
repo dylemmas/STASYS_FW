@@ -5,7 +5,7 @@
 #include "system_config.h"
 
 #define STASYS_CAL_MOUNT_MODE_MAX  6u
-#define STASYS_ACCEL_1G_LSB        8192
+#define STASYS_CAL_ACCEL_1G_LSB    8192
 
 #define STASYS_HEALTH_CAL_NEEDED   0x02u
 #define STASYS_HEALTH_MAG_ABSENT    0x08u

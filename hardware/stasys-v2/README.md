@@ -7,6 +7,6 @@
 | [KICAD_SCHEMATIC_GUIDE.md](./KICAD_SCHEMATIC_GUIDE.md) | Hierarchical sheets, net names, wiring for KiCad agents |
 | [fabrication/](./fabrication/) | Generated BOM.csv, CPL, Gerbers (after layout) |
 
-Firmware pin contract: [SCHEMATICSGUIDE.md](../../SCHEMATICSGUIDE.md) and [components/system_config.h](../../components/system_config.h).
+Firmware pin contract: [SCHEMATICSGUIDE.md](../../SCHEMATICSGUIDE.md) and [components/system_config/system_config.h](../../components/system_config/system_config.h).
 
 **Next step for agents:** create `stasys-v2.kicad_pro` following `KICAD_SCHEMATIC_GUIDE.md` §1–5.

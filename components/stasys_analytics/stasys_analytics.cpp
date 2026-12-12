@@ -1,11 +1,9 @@
 #include "stasys_analytics.h"
 
+#include "system_config.h"
+
 #include <math.h>
 #include <string.h>
-
-#define GYRO_LSB_PER_DPS 65.5f
-#define DEG2RAD          0.0174532925f
-#define ACCEL_LSB_PER_G  8192.0f
 
 typedef struct {
     int16_t ax, ay, az;
@@ -18,12 +16,12 @@ static uint16_t s_count;
 
 static float gyro_rad_s(int16_t raw)
 {
-    return (raw / GYRO_LSB_PER_DPS) * DEG2RAD;
+    return (raw / STASYS_GYRO_LSB_PER_DPS) * STASYS_DEG2RAD;
 }
 
 static float accel_mps2(int16_t raw)
 {
-    return (raw / ACCEL_LSB_PER_G) * 9.81f;
+    return (raw / STASYS_ACCEL_LSB_PER_G) * STASYS_GRAVITY_MPS2;
 }
 
 void stasys_analytics_init(void)
@@ -113,7 +111,7 @@ bool stasys_analytics_build_for_shot(uint32_t timestamp_us, uint16_t shot_number
     }
     uint16_t jerk_centi = (uint16_t)(jerk_scaled + 0.5f);
 
-    int16_t mean_az_mg = (int16_t)((sum_az / (int32_t)n) * 1000 / (int32_t)ACCEL_LSB_PER_G);
+    int16_t mean_az_mg = (int16_t)((sum_az / (int32_t)n) * 1000 / (int32_t)STASYS_ACCEL_LSB_PER_G);
 
     memset(out, 0, sizeof(*out));
     out->timestamp_us = timestamp_us;

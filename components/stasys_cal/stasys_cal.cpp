@@ -326,7 +326,7 @@ uint8_t stasys_cal_run_user(stasys_cal_sample_fn_t sample_fn, void *ctx)
         }
         ax_sum += raw[0];
         ay_sum += raw[1];
-        az_sum += raw[2] - STASYS_ACCEL_1G_LSB;
+        az_sum += raw[2] - STASYS_CAL_ACCEL_1G_LSB;
         gx_sum += raw[3];
         gy_sum += raw[4];
         gz_sum += raw[5];
