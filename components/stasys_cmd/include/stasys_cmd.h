@@ -13,9 +13,9 @@ extern "C" {
 void stasys_cmd_init(void);
 void stasys_cmd_set_mpu_whoami(uint8_t whoami);
 void stasys_cmd_set_battery_percent(uint8_t percent);
+uint8_t stasys_cmd_battery_percent(void);
 void stasys_cmd_feed_rx(const uint8_t *data, size_t length);
-bool stasys_cmd_tx_queue_enqueue(uint8_t type, const void *payload, uint16_t len);
-bool stasys_cmd_tx_dequeue_and_write(uint32_t spp_handle,
+void stasys_cmd_tx_dequeue_and_write(uint32_t spp_handle,
                                      bool (*write_fn)(uint32_t, const uint8_t *, size_t));
 bool stasys_cmd_legacy_stream_enabled(void);
 void stasys_cmd_send_shot_framed(const staysys_shot_event_t *event);

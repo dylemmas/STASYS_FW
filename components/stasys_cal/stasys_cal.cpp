@@ -1,5 +1,6 @@
 #include "stasys_cal.h"
 
+#include <atomic>
 #include <math.h>
 #include <string.h>
 #include "esp_err.h"
@@ -18,8 +19,8 @@ static stasys_cal_data_t s_cal;
 static bool s_mag_present = true;
 static staysys_hal_t *s_hal;
 static QueueHandle_t s_cal_queue;
-static volatile bool s_cal_busy;
-static volatile uint8_t s_last_quality;
+static std::atomic<bool> s_cal_busy{false};
+static std::atomic<uint8_t> s_last_quality{0};
 static stasys_cal_done_cb_t s_done_cb;
 
 static bool hal_mpu_sample(void *ctx, int16_t raw[6])
@@ -39,7 +40,6 @@ static void cal_worker_task(void *)
             continue;
         }
         vTaskDelay(pdMS_TO_TICKS(500));
-        s_cal_busy = true;
         uint8_t quality = stasys_cal_run_user(hal_mpu_sample, NULL);
         s_last_quality = quality;
         s_cal_busy = false;
@@ -97,47 +97,29 @@ static esp_err_t load_from_nvs(void)
     if (err != ESP_OK) {
         return err;
     }
-    int16_t v;
-    if (nvs_get_i16(h, "ax", &v) == ESP_OK) {
-        s_cal.accel_bias_x = v;
-    }
-    if (nvs_get_i16(h, "ay", &v) == ESP_OK) {
-        s_cal.accel_bias_y = v;
-    }
-    if (nvs_get_i16(h, "az", &v) == ESP_OK) {
-        s_cal.accel_bias_z = v;
-    }
-    if (nvs_get_i16(h, "gx", &v) == ESP_OK) {
-        s_cal.gyro_bias_x = v;
-    }
-    if (nvs_get_i16(h, "gy", &v) == ESP_OK) {
-        s_cal.gyro_bias_y = v;
-    }
-    if (nvs_get_i16(h, "gz", &v) == ESP_OK) {
-        s_cal.gyro_bias_z = v;
-    }
-    if (nvs_get_i16(h, "mx", &v) == ESP_OK) {
-        s_cal.mag_offset_x = v;
-    }
-    if (nvs_get_i16(h, "my", &v) == ESP_OK) {
-        s_cal.mag_offset_y = v;
-    }
-    if (nvs_get_i16(h, "mz", &v) == ESP_OK) {
-        s_cal.mag_offset_z = v;
-    }
-    if (nvs_get_i16(h, "tc", &v) == ESP_OK) {
-        s_cal.temp_coeff = v;
-    }
-    uint8_t u8;
-    if (nvs_get_u8(h, "mm", &u8) == ESP_OK && u8 <= STASYS_CAL_MOUNT_MODE_MAX) {
-        s_cal.mount_mode = u8;
-    }
-    if (nvs_get_u8(h, "cal", &u8) == ESP_OK) {
-        s_cal.is_calibrated = u8 != 0;
-    }
-    if (nvs_get_u8(h, "fcal", &u8) == ESP_OK) {
-        s_cal.factory_calibrated = u8 != 0;
-    }
+    // Missing fields in older calibration records retain their zero defaults.
+    const auto i16 = [h](const char *key) {
+        int16_t value = 0;
+        return nvs_get_i16(h, key, &value) == ESP_OK ? value : (int16_t)0;
+    };
+    const auto u8 = [h](const char *key) {
+        uint8_t value = 0;
+        return nvs_get_u8(h, key, &value) == ESP_OK ? value : (uint8_t)0;
+    };
+    s_cal.accel_bias_x = i16("ax");
+    s_cal.accel_bias_y = i16("ay");
+    s_cal.accel_bias_z = i16("az");
+    s_cal.gyro_bias_x = i16("gx");
+    s_cal.gyro_bias_y = i16("gy");
+    s_cal.gyro_bias_z = i16("gz");
+    s_cal.mag_offset_x = i16("mx");
+    s_cal.mag_offset_y = i16("my");
+    s_cal.mag_offset_z = i16("mz");
+    s_cal.temp_coeff = i16("tc");
+    const uint8_t mode = u8("mm");
+    s_cal.mount_mode = mode <= STASYS_CAL_MOUNT_MODE_MAX ? mode : 0;
+    s_cal.is_calibrated = u8("cal") != 0;
+    s_cal.factory_calibrated = u8("fcal") != 0;
     nvs_close(h);
     return ESP_OK;
 }
@@ -147,35 +129,35 @@ bool stasys_cal_save(const stasys_cal_data_t *data)
     if (data == NULL) {
         return false;
     }
-    s_cal = *data;
-    if (s_cal.mount_mode > STASYS_CAL_MOUNT_MODE_MAX) {
-        s_cal.mount_mode = 0;
-    }
+    stasys_cal_data_t next = *data;
+    if (next.mount_mode > STASYS_CAL_MOUNT_MODE_MAX) next.mount_mode = 0;
     nvs_handle_t h;
     if (nvs_open(NVS_NS, NVS_READWRITE, &h) != ESP_OK) {
         return false;
     }
-    nvs_set_i16(h, "ax", s_cal.accel_bias_x);
-    nvs_set_i16(h, "ay", s_cal.accel_bias_y);
-    nvs_set_i16(h, "az", s_cal.accel_bias_z);
-    nvs_set_i16(h, "gx", s_cal.gyro_bias_x);
-    nvs_set_i16(h, "gy", s_cal.gyro_bias_y);
-    nvs_set_i16(h, "gz", s_cal.gyro_bias_z);
-    nvs_set_i16(h, "mx", s_cal.mag_offset_x);
-    nvs_set_i16(h, "my", s_cal.mag_offset_y);
-    nvs_set_i16(h, "mz", s_cal.mag_offset_z);
-    nvs_set_i16(h, "tc", s_cal.temp_coeff);
-    nvs_set_u8(h, "mm", s_cal.mount_mode);
-    nvs_set_u8(h, "cal", s_cal.is_calibrated ? 1 : 0);
-    nvs_set_u8(h, "fcal", s_cal.factory_calibrated ? 1 : 0);
-    esp_err_t err = nvs_commit(h);
+    const bool saved =
+        nvs_set_i16(h, "ax", next.accel_bias_x) == ESP_OK &&
+        nvs_set_i16(h, "ay", next.accel_bias_y) == ESP_OK &&
+        nvs_set_i16(h, "az", next.accel_bias_z) == ESP_OK &&
+        nvs_set_i16(h, "gx", next.gyro_bias_x) == ESP_OK &&
+        nvs_set_i16(h, "gy", next.gyro_bias_y) == ESP_OK &&
+        nvs_set_i16(h, "gz", next.gyro_bias_z) == ESP_OK &&
+        nvs_set_i16(h, "mx", next.mag_offset_x) == ESP_OK &&
+        nvs_set_i16(h, "my", next.mag_offset_y) == ESP_OK &&
+        nvs_set_i16(h, "mz", next.mag_offset_z) == ESP_OK &&
+        nvs_set_i16(h, "tc", next.temp_coeff) == ESP_OK &&
+        nvs_set_u8(h, "mm", next.mount_mode) == ESP_OK &&
+        nvs_set_u8(h, "cal", next.is_calibrated ? 1 : 0) == ESP_OK &&
+        nvs_set_u8(h, "fcal", next.factory_calibrated ? 1 : 0) == ESP_OK &&
+        nvs_commit(h) == ESP_OK;
     nvs_close(h);
-    if (err == ESP_OK) {
+    if (saved) {
+        s_cal = next;
         ESP_LOGI(TAG, "saved cal mount=%u accel_bias=(%d,%d,%d)",
                  (unsigned)s_cal.mount_mode, s_cal.accel_bias_x, s_cal.accel_bias_y,
                  s_cal.accel_bias_z);
     }
-    return err == ESP_OK;
+    return saved;
 }
 
 void stasys_cal_init(void)
@@ -188,18 +170,16 @@ void stasys_cal_init(void)
                  s_cal.is_calibrated, (unsigned)s_cal.mount_mode,
                  s_cal.accel_bias_x, s_cal.accel_bias_y, s_cal.accel_bias_z);
     }
+    if (s_cal_queue != NULL) return;
+    s_cal_queue = xQueueCreate(1, sizeof(uint8_t));
     if (s_cal_queue == NULL) {
-        s_cal_queue = xQueueCreate(1, sizeof(uint8_t));
+        ESP_LOGE(TAG, "calibration queue create failed");
+        return;
     }
-    if (s_cal_queue != NULL) {
-        static bool task_started;
-        if (!task_started) {
-            task_started = true;
-            if (xTaskCreatePinnedToCore(cal_worker_task, "cal_worker", 4096, NULL, 1, NULL, 0) !=
-                pdPASS) {
-                ESP_LOGE(TAG, "cal_worker task create failed");
-            }
-        }
+    if (xTaskCreatePinnedToCore(cal_worker_task, "cal_worker", 4096, NULL, 1, NULL, 0) != pdPASS) {
+        vQueueDelete(s_cal_queue);
+        s_cal_queue = NULL;
+        ESP_LOGE(TAG, "cal_worker task create failed");
     }
 }
 
@@ -225,14 +205,12 @@ uint8_t stasys_cal_last_quality(void)
 
 bool stasys_cal_user_start_async(void)
 {
-    if (s_hal == NULL || s_cal_queue == NULL) {
-        return false;
-    }
-    if (s_cal_busy) {
-        return false;
-    }
+    // Mark the job busy before queueing it, including the worker's settling time.
+    if (s_hal == NULL || s_cal_queue == NULL || s_cal_busy.exchange(true)) return false;
     uint8_t kick = 1;
-    return xQueueSend(s_cal_queue, &kick, 0) == pdTRUE;
+    if (xQueueSend(s_cal_queue, &kick, 0) == pdTRUE) return true;
+    s_cal_busy = false;
+    return false;
 }
 
 const stasys_cal_data_t *stasys_cal_get(void)
@@ -304,8 +282,9 @@ bool stasys_cal_set_mount_mode(uint8_t mode)
     if (mode > STASYS_CAL_MOUNT_MODE_MAX) {
         return false;
     }
-    s_cal.mount_mode = mode;
-    return stasys_cal_save(&s_cal);
+    stasys_cal_data_t next = s_cal;
+    next.mount_mode = mode;
+    return stasys_cal_save(&next);
 }
 
 uint8_t stasys_cal_run_user(stasys_cal_sample_fn_t sample_fn, void *ctx)
@@ -315,7 +294,7 @@ uint8_t stasys_cal_run_user(stasys_cal_sample_fn_t sample_fn, void *ctx)
     }
     int32_t ax_sum = 0, ay_sum = 0, az_sum = 0;
     int32_t gx_sum = 0, gy_sum = 0, gz_sum = 0;
-    int32_t ax_sq = 0, ay_sq = 0;
+    int64_t ax_sq = 0, ay_sq = 0;
     int valid = 0;
     const int target = 300;
 
@@ -326,7 +305,7 @@ uint8_t stasys_cal_run_user(stasys_cal_sample_fn_t sample_fn, void *ctx)
         }
         ax_sum += raw[0];
         ay_sum += raw[1];
-        az_sum += raw[2] - STASYS_ACCEL_1G_LSB;
+        az_sum += raw[2] - STASYS_ACCEL_LSB_PER_G;
         gx_sum += raw[3];
         gy_sum += raw[4];
         gz_sum += raw[5];
@@ -356,8 +335,8 @@ uint8_t stasys_cal_run_user(stasys_cal_sample_fn_t sample_fn, void *ctx)
 
     int32_t mean_x = ax_sum / valid;
     int32_t mean_y = ay_sum / valid;
-    int32_t var_x = ax_sq / valid - mean_x * mean_x;
-    int32_t var_y = ay_sq / valid - mean_y * mean_y;
+    int64_t var_x = ax_sq / valid - mean_x * mean_x;
+    int64_t var_y = ay_sq / valid - mean_y * mean_y;
     if (var_x < 0) {
         var_x = 0;
     }

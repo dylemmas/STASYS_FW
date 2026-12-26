@@ -9,7 +9,6 @@
 #define STASYS_I2C_SDA GPIO_NUM_21
 #define STASYS_I2C_SCL GPIO_NUM_22
 #define STASYS_MPU_ADDR 0x68
-#define STASYS_ICM_ADDR 0x68
 #define STASYS_ICM_WHOAMI 0x47
 #define STASYS_MPU_WHOAMI 0x68
 #define STASYS_QMC_ADDR 0x2c
@@ -21,8 +20,10 @@
 #define STASYS_BATTERY_MAX_VOLTAGE 4.2f
 #define STASYS_VOLTAGE_DIVIDER_RATIO 2.0f
 
-#define STASYS_AUTH_VERSION 3
-#define STASYS_AUTH_SALT_SIZE 32
+// Both supported IMUs use these full-scale settings.
+#define STASYS_ACCEL_LSB_PER_G 8192
+#define STASYS_GYRO_LSB_PER_DPS 65.5f
+#define STASYS_GRAVITY_MPS2 9.81f
 
 typedef struct {
     i2c_master_bus_handle_t bus;

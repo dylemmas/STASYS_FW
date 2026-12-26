@@ -1,26 +1,32 @@
-import hmac
-import hashlib
+import re
+from pathlib import Path
 import struct
 import unittest
 
-SALT = bytes(range(32))
+from tools.stasys_packet import (
+    AUTH_DOMAIN as DOMAIN, DEV_AUTH_SALT as SALT,
+    auth_derive_key as device_key, auth_proof, auth_transcript,
+)
+
+GUIDE = (Path(__file__).resolve().parents[1] / "docs" / "STASYS_AUTH_PROTOCOL.md").read_text(encoding="utf-8")
 MAC = bytes([0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF])
 NONCE = bytes(range(32))
-DOMAIN = b"STASYS-AUTH/v3"
-
-
-def device_key(salt, mac):
-    return hmac.new(salt, mac, hashlib.sha256).digest()
 
 
 def proof(salt, mac, nonce):
-    transcript = DOMAIN + mac + nonce
-    assert len(transcript) == 52
-    return hmac.new(device_key(salt, mac), transcript, hashlib.sha256).digest()
+    return auth_proof(device_key(salt, mac), auth_transcript(mac, nonce))
 
 
 class AuthVectorTest(unittest.TestCase):
-    """Pins the published test vector so firmware and app cannot drift."""
+    """Compare the guide with the host implementation and fixed known answers."""
+
+    def test_documented_values(self):
+        for field, value in [
+            ("transcript", auth_transcript(MAC, NONCE)),
+            ("device_key", device_key(SALT, MAC)),
+            ("proof", proof(SALT, MAC, NONCE)),
+        ]:
+            self.assertRegex(GUIDE, rf"(?m)^{field} += {value.hex()}$")
 
     def test_domain_is_14_ascii_bytes(self):
         self.assertEqual(len(DOMAIN), 14)
@@ -77,9 +83,8 @@ class StreamMultiplexTest(unittest.TestCase):
     """Post-OK stream can interleave AA BB, AA CC, and AA 55 frames."""
 
     def test_tags_are_distinct(self):
-        self.assertEqual({b"\xAA\xBB", b"\xAA\xCC", b"\xAA\x55"}, set(
-            bytes.fromhex(h) for h in ("aabb", "aacc", "aa55")
-        ))
+        tags = re.findall(r"(?m)^\| `(AA [A-F0-9]{2})` \|", GUIDE)
+        self.assertCountEqual(tags, ["AA BB", "AA CC", "AA 55"])
 
     def test_parser_selection_logic(self):
         def kind(buf, i):
