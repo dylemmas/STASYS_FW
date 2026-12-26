@@ -12,6 +12,7 @@ build/
 
 __pycache__/
 *.pyc
+*.egg-info/
 
 # Private signing keys — never commit (see factory/README.md)
 factory/*.pem
