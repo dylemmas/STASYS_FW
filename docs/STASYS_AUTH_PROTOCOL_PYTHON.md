@@ -9,7 +9,7 @@ which is the canonical wire spec. The Android guide lists Dart snippets; this on
 lists Python. The two describe the same bytes.
 
 > **A working implementation already exists.** [tools/stasys_packet.py](../tools/stasys_packet.py)
-> implements this entire protocol — handshake, transcript, proof, frame parsing —
+> implements the handshake and the 36-byte telemetry parser
 > and is covered by [test/test_stasys_packet.py](../test/test_stasys_packet.py).
 > Prefer importing it over writing your own; see
 > [Using the bundled implementation](#using-the-bundled-implementation).
@@ -205,7 +205,10 @@ finally:
 
 ## Binary frames (unchanged)
 
-After `OK\n`, firmware sends 36-byte little-endian frames at 100 Hz.
+After `OK\n`, the default stream targets 100 Hz for 36-byte telemetry.
+It may also carry 31-byte `AA CC` events and variable-length `AA 55` frames.
+See the [stream layout](STASYS_AUTH_PROTOCOL.md#6-after-ok-stream-contents).
+The bundled `PacketParser` extracts `AA BB` telemetry only.
 
 | Bytes | Field |
 |-------|-------|
@@ -332,12 +335,11 @@ does not negotiate a lower version.
 
 Notes:
 
-- The 10 s deadline is evaluated when a `PROOF` line arrives, not on a timer
-  tick. A client that sends nothing is not disconnected until it sends.
+- The firmware checks the 10 s deadline on input and from the TX task.
+  A silent connection also expires.
 - The `FAIL` line does not repeat the challenge. Retry with the same nonce, or
   reconnect to get a fresh one.
-- A `PROOF` line may carry trailing characters after the 64 hex digits; the
-  firmware decodes only the first 64 and ignores the rest.
+- Send exactly 64 hex digits after the `PROOF ` prefix. Trailing data fails the attempt.
 - Hex is case-insensitive on input — `proof.hex()` (lowercase) is fine.
 - A `PROOF` line longer than 160 characters fails the attempt.
 
@@ -360,11 +362,8 @@ Notes:
   float32, so a value of `0.1` reads back as `0.10000000149011612`. Compare
   with a tolerance (`math.isclose`) rather than `==`.
 
-## Security notes
+## Release considerations
 
-- Stops casual pairing and passive sniffing without the shared salt.
-- Active MITM can still relay the handshake; stronger models need SSP numeric
-  comparison (out of scope).
-- Rotate the salt per product batch in firmware and app together.
-- The development salt is `bytes(range(32))`. It is published in the firmware
-  source and in the Android client — replace it before shipping.
+The SPP service does not require encryption or check the peer's bond.
+The public test fixture is for development. See the
+[release considerations](STASYS_AUTH_PROTOCOL.md#11-release-considerations).

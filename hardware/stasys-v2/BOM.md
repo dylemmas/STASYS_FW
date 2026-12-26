@@ -4,7 +4,7 @@
 **Revision:** 1.1  
 **Date:** 2026-11-28  
 **Deep research:** [BOM_COMPONENT_RESEARCH.md](./BOM_COMPONENT_RESEARCH.md)  
-**Firmware contract:** [components/system_config.h](../../components/system_config.h), [SCHEMATICSGUIDE.md](../../SCHEMATICSGUIDE.md)
+**Firmware contract:** [components/system_config/system_config.h](../../components/system_config/system_config.h), [SCHEMATICSGUIDE.md](../../SCHEMATICSGUIDE.md)
 
 | Build variant | MCU | IMU | Mag | Use when |
 |---------------|-----|-----|-----|----------|

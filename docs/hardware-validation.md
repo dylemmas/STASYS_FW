@@ -33,18 +33,30 @@ Unexplained failures:
 
 ## Framed protocol smoke test
 
-1. Connect SPP → expect `READY v=3\n`.
+1. Connect SPP, complete the [v3 handshake](STASYS_AUTH_PROTOCOL.md) and wait for `OK\n`.
 2. `CMD_GET_INFO (0x03)` → `RSP_INFO`; confirm feature bits `0x0040|0x0080|0x0100|0x0200` as applicable.
 3. `CMD_CALIBRATE_START (0x23)` → ACK, then `EVT_CALIBRATION_DONE (0x14)`.
 4. `CMD_START_SESSION (0x01)` → `EVT_SESSION_STARTED (0x10)`.
 5. Fire; expect `EVT_SHOT_DETECTED (0x12)` and `EVT_SHOT_ANALYTICS (0x15)` for each shot.
 6. `CMD_STOP_SESSION (0x02)` → `EVT_SESSION_STOPPED (0x11)` with correct `shot_count`.
 
-## Release gate commands
+## Regression checks
+
+- Leave a fresh connection idle before proof. Confirm that the board requests disconnect after about 10 seconds and accepts a new connection.
+- Confirm the Android and Python clients can reconnect, receive telemetry and request configuration.
+- Run a second session without any events. Confirm a count of zero even if the first session had events.
+- Start calibration twice during the settling delay. Expect a busy response for the second request. Check the saved calibration after power cycling.
+- Confirm mode 2 suppresses both legacy packets while framed commands still work.
+
+## Build and host checks
 
 ```text
-python scripts/validate_partitions.py partitions.csv --flash-size 4MB
-python scripts/check_release.py platformio.ini sdkconfig.defaults --production
-pio run
+pio run -e esp32dev
 python -m unittest discover -s test -v
 ```
+
+Before flashing, check the partition table that PlatformIO actually built.
+The project requests `partitions.csv`, while the checked-in
+`sdkconfig.esp32dev` selects `partitions_singleapp.csv`. Compare the generated
+table against the target board's existing layout, especially the NVS and
+application offsets. Save the build log and size report with the board test.

@@ -56,7 +56,7 @@ Battery − ───────────┴── ESP32 GND
 
 - `R_TOP` and `R_BOTTOM` values are **not specified by the firmware**. Choose them for the required divider ratio, ADC source impedance, power consumption, and settling time; verify ADC accuracy with the assembled hardware.
 - Keep the maximum possible ADC-pin voltage within the ESP32's electrical limits, including battery charging voltage and transients. Do not connect a Li-ion cell directly to GPIO39.
-- The firmware's battery percentage mapping clamps to 0% at or below 3.0 V and 100% at or above 4.2 V. The divider ratio constant is in `components/system_config.h`.
+- The firmware's battery percentage mapping clamps to 0% at or below 3.0 V and 100% at or above 4.2 V. The divider ratio constant is in `components/system_config/system_config.h`.
 
 ### Piezo input — GPIO35 / ADC1_CH7
 
@@ -73,7 +73,7 @@ The firmware samples the analog signal on GPIO35 but does **not** define the pie
 
 ## Source of truth and maintenance
 
-Assignments are defined in `components/system_config.h` (also mirrored at `components/system_config/system_config.h`) and ADC channels / configuration are set in `components/sensors/sensor_hal.cpp`. Keep this guide synchronized if those assignments change. Firmware values describe software expectations; they do not validate the physical circuit or replace component datasheets.
+Assignments are defined in `components/system_config/system_config.h` and ADC channels / configuration are set in `components/sensors/sensor_hal.cpp`. Keep this guide synchronized if those assignments change. Firmware values describe software expectations; they do not validate the physical circuit or replace component datasheets.
 
 ## Production PCB (SMD)
 

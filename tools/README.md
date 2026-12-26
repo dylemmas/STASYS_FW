@@ -45,7 +45,11 @@ documented in [../docs/STASYS_AUTH_PROTOCOL_PYTHON.md](../docs/STASYS_AUTH_PROTO
 
 ## Frame format
 
-Every sensor frame is exactly 36 bytes:
+The bundled receiver extracts 36-byte `AA BB` telemetry. The firmware also
+supports `AA CC` events and `AA 55` framed messages. See the
+[mixed stream guide](../docs/STASYS_AUTH_PROTOCOL.md#6-after-ok-stream-contents).
+
+Each telemetry frame contains the following fields.
 
 | Offset | Size | Type | Field |
 | ---: | ---: | --- | --- |
@@ -74,10 +78,10 @@ a wrong header, wrong length, or wrong checksum.
 
 ## Android implementation notes
 
-Use a persistent `ByteArray` or ring buffer. Append every received SPP chunk,
-search for `AA BB`, wait until 36 bytes are available, validate the checksum,
-then remove exactly one frame and repeat. On a checksum failure, advance one
-byte and search again so the next valid frame can be recovered.
+Use a persistent receive buffer and dispatch by the two-byte header.
+Keep the incomplete tail between reads. Check the frame checksum before
+consuming bytes. The [Android guide](../docs/STASYS_AUTH_PROTOCOL.md)
+includes the handshake and frame lengths.
 
 The equivalent Java/Kotlin payload layout is:
 

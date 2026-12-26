@@ -1,11 +1,11 @@
 # STASYS Bluetooth Protocol v3 — Android Integration Guide
 
-Application-layer HMAC-SHA-256 challenge-response performed **before** the
-firmware sends any sensor data. Bluetooth SPP itself stays unencrypted
-(`ESP_SPP_SEC_NONE`); authentication is what gates telemetry.
+STASYS requires a v3 proof before it streams. The SPP service uses
+`ESP_SPP_SEC_NONE`. The firmware does not require link encryption or check
+for an existing bond. The host can impose its own pairing policy.
 
 **Audience:** Android / Flutter developers building the companion app.
-**Wire spec canonical source:** `src/main.cpp` (handshake) and
+**Wire spec canonical source:** `src/spp_link.cpp` (handshake) and
 `components/app_protocol/app_protocol.cpp` (crypto).
 
 Python counterpart: [STASYS_AUTH_PROTOCOL_PYTHON.md](STASYS_AUTH_PROTOCOL_PYTHON.md).
@@ -17,7 +17,7 @@ Both describe the same bytes.
 > against the old "v2 streams immediately" behaviour, update the client.
 >
 > After `OK\n` the link carries **more than one frame type** (see
-> [After OK: stream contents](#after-ok-stream-contents)). A parser that only
+> [After OK: stream contents](#6-after-ok-stream-contents)). A parser that only
 > resynchronises on `AA BB` will fall out of sync.
 
 ---
@@ -26,8 +26,8 @@ Both describe the same bytes.
 
 ```text
 Android                                STASYS
-   |  RFCOMM connect (device must be    |
-   |  bonded; Just Works pairing)       |
+   |  RFCOMM connect                    |
+   |  Pair if the host requests it      |
    |----------------------------------->|
    |                                    |
    |  "READY v=3\n"                     |
@@ -52,11 +52,8 @@ the first.
 
 ### Pairing
 
-SPP on Android normally requires the peer to be bonded first
-(`createRfcommSocketToServiceRecord`). The firmware uses **Just Works** IO
-capability: it auto-accepts the SSP numeric-comparison confirmation and
-**rejects legacy PIN pairing**. Android will show a system pairing prompt; the
-user does not enter a PIN. Do not attempt to pass a PIN programmatically.
+Use Android's system pairing flow when prompted. This firmware uses
+**Just Works**, auto-confirms the SSP request and rejects legacy PIN pairing.
 
 Only **one** active SPP connection is allowed. A second connection is
 disconnected immediately.
@@ -81,7 +78,7 @@ All hex is case-insensitive on input; the firmware emits lowercase.
 | Nonce | 32 bytes → 64 hex | Fresh per connection (`esp_fill_random`) |
 | MAC / identity | 6 bytes → 12 hex | `ESP_MAC_BT`; use these bytes **verbatim** |
 | Proof | 32 bytes → 64 hex | HMAC-SHA-256 output |
-| Handshake timeout | 10 s | Checked when a line arrives, not on a timer |
+| Handshake timeout | 10 s | Checked on input and by the TX task, including silent connections |
 | Max attempts | 3 | 3rd failure disconnects without sending `FAIL` |
 | Max line length | 160 chars | A longer `PROOF` line fails the attempt |
 
@@ -89,7 +86,7 @@ All hex is case-insensitive on input; the firmware emits lowercase.
 
 ## 3. Constants
 
-The firmware's dev salt is published in `src/main.cpp`:
+The firmware's dev salt is published in `src/spp_link.cpp`:
 
 ```c
 static const uint8_t STASYS_AUTH_SALT[32] = {
@@ -108,7 +105,7 @@ static const uint8_t STASYS_AUTH_SALT[32] = {
 | Shot event frame | 31 bytes (`AA CC`) |
 | Framed protocol | `AA 55`, CRC-16/CCITT |
 
-The app must ship the **same** 32-byte salt as the firmware build it targets.
+For development, the app and firmware must use the same 32-byte test salt.
 If they differ, the device replies `FAIL` even though the proof looks valid.
 
 ---
@@ -189,11 +186,16 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 class StasysHandshake {
-  StasysHandshake({required this.salt, required this.write, required this.onReady});
+  StasysHandshake({
+    required this.salt, required this.write,
+    required this.onReady, required this.onRest,
+  });
 
   final List<int> salt;                 // must match firmware
   final void Function(List<int> bytes) write;
-  final void Function() onReady;        // switch to binary parser
+  final void Function() onReady;
+  final void Function(List<int> bytes) onRest; // binary parser
+  bool _binary = false;
 
   final List<int> _text = [];
   bool _gotReady = false;
@@ -202,6 +204,10 @@ class StasysHandshake {
   int _attempts = 0;
 
   void feed(Uint8List chunk) {
+    if (_binary) {
+      onRest(chunk);
+      return;
+    }
     var start = 0;
     for (var i = 0; i < chunk.length; i++) {
       if (chunk[i] != 0x0A) continue;           // '\n'
@@ -211,6 +217,7 @@ class StasysHandshake {
       start = i + 1;
 
       if (_handleLine(line)) {                  // returns true on OK
+        _binary = true;
         onReady();
         final rest = chunk.sublist(start);
         if (rest.isNotEmpty) onRest(rest);      // feed binary parser
@@ -248,14 +255,16 @@ class StasysHandshake {
     final proof = computeProof(salt, _mac!, _nonce!);
     write(utf8.encode('PROOF ${toHex(proof)}\n'));
   }
-
-  void Function(List<int> bytes) onRest = (_) {};
 }
 ```
 
-Client-side watchdog: the device only checks its 10 s deadline **when a line
-arrives**. If no `PROOF` is ever sent, Android will not be disconnected until
-it does. Add your own timer (≈12 s) and drop the socket.
+Use one subscription for the lifetime of the socket. Route every chunk to
+`feed`. The required `onRest` handler receives the tail after `OK` and later
+binary chunks. Handle socket closure through the subscription's `onDone` and
+`onError` handlers. Start a new handshake object after reconnecting.
+
+The TX task checks the 10 s deadline on its normal 10 ms cycle. Keep a
+client watchdog as a fallback for a stalled socket.
 
 ---
 
@@ -335,9 +344,10 @@ use the framed protocol.
 | Wrong proof, attempt 3 | Disconnects first | Socket closes; **no** `FAIL` |
 | `PROOF` malformed / short / non-hex | Counts as failed attempt | `FAIL\n` or close on 3rd |
 | `PROOF` line > 160 chars | Counts as failed attempt immediately | `FAIL\n` or close on 3rd |
-| No `PROOF` within 10 s | Disconnect when the deadline is next evaluated (on incoming line) | Socket closes after you send |
+| No `PROOF` within 10 s | Requests a disconnect even without input | Socket closes |
 | Second concurrent connection | New connection dropped | Immediate close |
-| Any `esp_spp_write` failure | Resets auth state and disconnects | Socket closes |
+| Synchronous handshake or legacy write failure | Resets the link and requests a disconnect | Socket closes |
+| Synchronous framed write failure | Attempts to put the frame back at the front of the TX queue | A response may be delayed |
 | `READY` other than `v=3` | — | App should refuse to continue |
 
 Retry policy: on `FAIL`, resend `PROOF` (attempts 1–2) with the **same nonce**.
@@ -412,28 +422,21 @@ failure is app-side or device-side.
   into the framed decoder.
 - **Nonce is single-use per connection.** Never cache a proof.
 - **Same nonce after `FAIL`.** The device does not re-issue a challenge.
-- **The device does not push a timeout.** If you never send `PROOF`, you are
-  not disconnected until you send something — add a client watchdog.
+- **Deadline.** Complete the proof exchange within 10 seconds of connection.
+  Retries share that same deadline.
 - **Keep leftover bytes.** The `OK\n` line and the first `AA BB` frame can
   arrive in the same SPP read.
 - **Mixed frames after `OK`.** Reset on `AA` and branch on the second byte.
 - **Float32 precision.** `0.1` reads back as `0.10000000149…`; compare with a
   tolerance.
-- **Pairing required.** Open the socket only after bonding; the firmware
-  rejects PIN pairing and auto-confirms SSP.
-- **Salt drift.** App and firmware must ship the same salt. Rotate both
-  together per product batch.
+- **Pairing.** Follow the host pairing prompt. The firmware rejects legacy PIN requests.
+- **Development builds.** The test fixture must match on both sides.
 
 ---
 
-## 11. Security notes
+## 11. Release considerations
 
-- Blocks casual connections and passive sniffing without the shared salt.
-- Payloads are **not encrypted**; the HMAC only gates access. Anyone who
-  completes the handshake can read the stream.
-- An active MITM can relay the handshake. Stronger guarantees need SSP
-  numeric comparison with a display/keypad (out of scope for this hardware).
-- The development salt (`bytes(range(32))`) is published in firmware and app
-  source. Replace it before shipping.
-- Provision per-device keys from protected storage if the threat model
-  requires it; the current dev build derives the key from a shared salt + MAC.
+This build uses the public development fixture in `src/spp_link.cpp`. The
+proof exchange gates the stream. It provides no payload encryption.
+Provision protected device credentials and validate the intended Bluetooth
+transport policy before production use.
