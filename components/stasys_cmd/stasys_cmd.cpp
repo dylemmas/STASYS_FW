@@ -13,7 +13,7 @@
 
 static const char *TAG = "stasys_cmd";
 
-#define STAYSYS_FW_VERSION 0x00010001u
+#define STAYSYS_FW_VERSION 0x00010002u
 #define STAYSYS_BUILD_TIMESTAMP 0u
 
 static QueueHandle_t s_tx_queue;
@@ -55,7 +55,8 @@ static void send_info(void)
     info.hardware_rev = 1;
     info.build_timestamp = STAYSYS_BUILD_TIMESTAMP;
     info.supported_features =
-        STAYSYS_FEATURE_LEGACY_STREAM | STAYSYS_FEATURE_SHOT_EVENTS | STAYSYS_FEATURE_SHOT_ANALYTICS;
+        STAYSYS_FEATURE_LEGACY_STREAM | STAYSYS_FEATURE_SHOT_EVENTS | STAYSYS_FEATURE_SHOT_ANALYTICS |
+        STAYSYS_FEATURE_CAL_DETAIL;
     if (stasys_cal_is_active()) {
         info.supported_features |= STAYSYS_FEATURE_CALIBRATED;
     }
@@ -65,14 +66,39 @@ static void send_info(void)
 
 static void send_cal_status(void)
 {
-    stasys_pkt_cal_status_t st;
-    st.quality = stasys_cal_last_quality();
-    if (st.quality == 0 && stasys_cal_is_active()) {
-        st.quality = 80;
-    }
-    st.is_calibrated = stasys_cal_is_active() ? 1 : 0;
-    st.in_progress = stasys_cal_user_in_progress() ? 1 : 0;
+    stasys_cal_status_t status;
+    stasys_cal_get_status(&status);
+    stasys_pkt_cal_status_t st{};
+    st.is_calibrated = status.is_calibrated;
+    st.in_progress = status.phase != STASYS_CAL_IDLE;
+    // Legacy quality is zero when busy, unknown or the last attempt failed.
+    if (!st.in_progress && (status.result == STASYS_CAL_NO_RESULT || status.result == STASYS_CAL_SUCCESS))
+        st.quality = status.saved_quality;
     enqueue_packet(STAYSYS_PKT_RSP_CAL_STATUS, &st, sizeof(st));
+}
+
+static void send_cal_detail(uint32_t request_id)
+{
+    stasys_cal_status_t status;
+    stasys_cal_get_status(&status);
+    const stasys_pkt_cal_detail_t pkt = {
+        status.phase, status.progress, status.result, status.saved_quality,
+        status.is_calibrated, status.attempt_id, request_id
+    };
+    enqueue_packet(STAYSYS_PKT_RSP_CAL_DETAIL, &pkt, sizeof(pkt));
+}
+
+static bool allow_calibration_change(void)
+{
+    if (stasys_session_is_streaming()) {
+        send_error(0x02, "Session active");
+        return false;
+    }
+    if (stasys_cal_user_in_progress()) {
+        send_error(0x0b, "Calibration busy");
+        return false;
+    }
+    return true;
 }
 
 static void on_cal_done(uint8_t quality)
@@ -129,6 +155,10 @@ static void dispatch_packet(const stasys_decoded_packet_t *cmd)
         }
         break;
     case STAYSYS_PKT_CMD_START_SESSION: {
+        if (stasys_cal_user_in_progress()) {
+            send_error(0x0b, "Calibration busy");
+            break;
+        }
         uint32_t session_id = (uint32_t)(esp_timer_get_time() & 0x7fffffff);
         if (!stasys_session_start(session_id, s_battery_percent)) {
             send_error(0x02, "Session active");
@@ -150,8 +180,9 @@ static void dispatch_packet(const stasys_decoded_packet_t *cmd)
         break;
     }
     case STAYSYS_PKT_CMD_CALIBRATE_START:
+        if (!allow_calibration_change()) break;
         if (!stasys_cal_user_start_async()) {
-            send_error(0x0b, "Cal busy or HAL");
+            send_error(0x0e, "Calibration unavailable");
             break;
         }
         send_ack(STAYSYS_PKT_CMD_CALIBRATE_START, 0);
@@ -159,18 +190,30 @@ static void dispatch_packet(const stasys_decoded_packet_t *cmd)
     case STAYSYS_PKT_CMD_CALIBRATE_STATUS:
         send_cal_status();
         break;
+    case STAYSYS_PKT_CMD_CAL_DETAIL: {
+        if (cmd->payload_len != sizeof(uint32_t)) {
+            send_error(0x01, "Invalid cal detail request");
+            break;
+        }
+        uint32_t request_id;
+        memcpy(&request_id, cmd->payload, sizeof(request_id));
+        send_cal_detail(request_id);
+        break;
+    }
     case STAYSYS_PKT_CMD_SET_MOUNT_MODE:
+        if (!allow_calibration_change()) break;
         if (cmd->payload_len < 1) {
             send_error(0x0a, "Invalid mount");
             break;
         }
-        if (!stasys_cal_set_mount_mode(cmd->payload[0] & 0x07u)) {
+        if (!stasys_cal_set_mount_mode(cmd->payload[0])) {
             send_error(0x0a, "Mount save failed");
             break;
         }
         send_ack(STAYSYS_PKT_CMD_SET_MOUNT_MODE, 0);
         break;
     case STAYSYS_PKT_CMD_SET_MAG_OFFSET:
+        if (!allow_calibration_change()) break;
         if (cmd->payload_len < sizeof(stasys_pkt_mag_offset_t)) {
             send_error(0x0c, "Invalid mag offset");
             break;
@@ -185,12 +228,9 @@ static void dispatch_packet(const stasys_decoded_packet_t *cmd)
         }
         break;
     case STAYSYS_PKT_CMD_GET_CALIBRATION: {
-        const stasys_cal_data_t *cal = stasys_cal_get();
-        if (cal == NULL) {
-            send_error(0x0b, "No cal data");
-            break;
-        }
-        enqueue_packet(STAYSYS_PKT_RSP_CALIBRATION, cal, sizeof(stasys_cal_data_t));
+        stasys_cal_data_t cal;
+        stasys_cal_get(&cal);
+        enqueue_packet(STAYSYS_PKT_RSP_CALIBRATION, &cal, sizeof(cal));
         break;
     }
     case STAYSYS_PKT_CMD_STOP_SESSION: {

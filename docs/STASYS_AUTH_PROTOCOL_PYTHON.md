@@ -6,7 +6,7 @@ telemetry.
 
 This is the Python companion to [STASYS_AUTH_PROTOCOL.md](STASYS_AUTH_PROTOCOL.md),
 which is the canonical wire spec. The Android guide lists Dart snippets; this one
-lists Python. The two describe the same bytes.
+lists Python. For quick calibration, see [Android guide section 7](STASYS_AUTH_PROTOCOL.md#7-android-sensor-calibration). Use `tools/stasys_proto.py` for `command_cal_detail(request_id)` and `decode_cal_detail(payload)`; `tools/stasys_packet.py` alone does not implement the mixed-frame calibration workflow.
 
 > **A working implementation already exists.** [tools/stasys_packet.py](../tools/stasys_packet.py)
 > implements the handshake and the 36-byte telemetry parser

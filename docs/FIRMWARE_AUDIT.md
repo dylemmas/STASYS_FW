@@ -1,5 +1,8 @@
 # STASYS firmware audit and operating guide
 
+
+> Follow-up: quick calibration and the Android status protocol were revised after this audit. See [Android calibration workflow](STASYS_AUTH_PROTOCOL.md#7-android-sensor-calibration). The original audit results below describe the earlier revision.
+
 26 December 2026 · ESP32 Dev Module · ESP-IDF via PlatformIO
 
 **Recommendation.** Maintain the ESP-IDF components as the single firmware implementation. Keep all three Bluetooth packet types while clients depend on them. Build and bench-test this branch before merging or flashing production devices.

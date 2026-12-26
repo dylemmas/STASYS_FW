@@ -20,6 +20,7 @@
 #define STAYSYS_PKT_CMD_SET_MOUNT_MODE   0x25u
 #define STAYSYS_PKT_CMD_GET_CALIBRATION  0x26u
 #define STAYSYS_PKT_CMD_SET_MAG_OFFSET   0x27u
+#define STAYSYS_PKT_CMD_CAL_DETAIL       0x28u
 
 #define STAYSYS_PKT_EVT_SESSION_STARTED 0x10u
 #define STAYSYS_PKT_EVT_SESSION_STOPPED 0x11u
@@ -33,11 +34,13 @@
 #define STAYSYS_PKT_RSP_ACK            0x83u
 #define STAYSYS_PKT_RSP_CAL_STATUS     0x84u
 #define STAYSYS_PKT_RSP_CALIBRATION    0x85u
+#define STAYSYS_PKT_RSP_CAL_DETAIL      0x86u
 
 #define STAYSYS_FEATURE_LEGACY_STREAM  0x0040u
 #define STAYSYS_FEATURE_CALIBRATED       0x0080u
 #define STAYSYS_FEATURE_SHOT_EVENTS    0x0100u
 #define STAYSYS_FEATURE_SHOT_ANALYTICS 0x0200u
+#define STAYSYS_FEATURE_CAL_DETAIL     0x0400u
 
 #pragma pack(push, 1)
 
@@ -115,6 +118,16 @@ typedef struct {
     uint8_t quality;
     uint8_t is_calibrated;
 } stasys_pkt_cal_done_t;
+
+typedef struct {
+    uint8_t phase;
+    uint8_t progress;
+    uint8_t result;
+    uint8_t saved_quality;
+    uint8_t is_calibrated;
+    uint32_t attempt_id;
+    uint32_t request_id;
+} stasys_pkt_cal_detail_t;
 
 typedef struct {
     uint32_t timestamp_us;

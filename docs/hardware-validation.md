@@ -34,8 +34,8 @@ Unexplained failures:
 ## Framed protocol smoke test
 
 1. Connect SPP, complete the [v3 handshake](STASYS_AUTH_PROTOCOL.md) and wait for `OK\n`.
-2. `CMD_GET_INFO (0x03)` → `RSP_INFO`; confirm feature bits `0x0040|0x0080|0x0100|0x0200` as applicable.
-3. `CMD_CALIBRATE_START (0x23)` → ACK, then `EVT_CALIBRATION_DONE (0x14)`.
+2. `CMD_GET_INFO (0x03)` → `RSP_INFO`; confirm feature bits `0x0040|0x0080|0x0100|0x0200|0x0400` as applicable.
+3. Follow the [quick calibration workflow](STASYS_AUTH_PROTOCOL.md#7-android-sensor-calibration) on a stationary standalone device. Confirm ACK, detailed status and completion.
 4. `CMD_START_SESSION (0x01)` → `EVT_SESSION_STARTED (0x10)`.
 5. Fire; expect `EVT_SHOT_DETECTED (0x12)` and `EVT_SHOT_ANALYTICS (0x15)` for each shot.
 6. `CMD_STOP_SESSION (0x02)` → `EVT_SESSION_STOPPED (0x11)` with correct `shot_count`.
@@ -45,7 +45,7 @@ Unexplained failures:
 - Leave a fresh connection idle before proof. Confirm that the board requests disconnect after about 10 seconds and accepts a new connection.
 - Confirm the Android and Python clients can reconnect, receive telemetry and request configuration.
 - Run a second session without any events. Confirm a count of zero even if the first session had events.
-- Start calibration twice during the settling delay. Expect a busy response for the second request. Check the saved calibration after power cycling.
+- Complete the Android acceptance checklist in section 7.8 of the protocol guide. Verify the new stored quality, failure preservation and reconnect recovery on both supported IMUs.
 - Confirm mode 2 suppresses both legacy packets while framed commands still work.
 
 ## Build and host checks

@@ -32,6 +32,12 @@ static void sensor_task(void *)
     int64_t next_log_deadline = 0;
 #endif
     while (true) {
+        // Allow the calibration worker to own sensor acquisition after settling.
+        // The Bluetooth command/response task remains active.
+        if (stasys_cal_user_in_progress()) {
+            vTaskDelay(pdMS_TO_TICKS(10));
+            continue;
+        }
         int64_t deadline = esp_timer_get_time() + STASYS_PACKET_PERIOD_US;
 
         float peak[3] = {0};
@@ -149,7 +155,7 @@ static void sensor_task(void *)
             next_log_deadline = now + diagnostic_interval_us;
         }
 #endif
-        spp_link_send_telemetry(payload);
+        if (!stasys_cal_user_in_progress()) spp_link_send_telemetry(payload);
         int64_t remaining = deadline - esp_timer_get_time();
         if (remaining > 0) esp_rom_delay_us((uint32_t)remaining);
     }

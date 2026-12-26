@@ -1,6 +1,8 @@
+import struct
 import os
 import sys
 import unittest
+from pathlib import Path
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
 import stasys_proto as proto  # noqa: E402
@@ -32,6 +34,28 @@ class HostProtoHelperTest(unittest.TestCase):
         self.assertEqual(out["accel_bias_x"], 3)
         self.assertEqual(out["mount_mode"], 5)
         self.assertEqual(out["is_calibrated"], 1)
+
+    def test_calibration_wire_examples(self):
+        request = 0x12345678
+        payload = struct.pack("<BBBBBII", 0, 100, 1, 100, 1, 1, request)
+        guide = (Path(__file__).resolve().parents[1] / "docs/STASYS_AUTH_PROTOCOL.md").read_text(encoding="utf-8")
+        vectors = {
+            "GET_INFO": proto.encode(proto.CMD_GET_INFO),
+            "START": proto.encode(proto.CMD_CALIBRATE_START),
+            "STATUS": proto.encode(proto.CMD_CALIBRATE_STATUS),
+            "DETAIL": proto.command_cal_detail(request),
+            "ACK": proto.encode(proto.RSP_ACK, bytes([proto.CMD_CALIBRATE_START, 0])),
+            "DONE": proto.encode(proto.EVT_CALIBRATION_DONE, bytes([100, 1])),
+            "DETAIL_REPLY": proto.encode(proto.RSP_CAL_DETAIL, payload),
+            "READBACK": proto.encode(proto.CMD_GET_CALIBRATION),
+        }
+        for label, frame in vectors.items():
+            self.assertRegex(guide, rf"(?m)^{label} += {frame.hex(' ')}$")
+        self.assertEqual(proto.decode_cal_detail(payload), {
+            "phase": 0, "progress": 100, "result": 1,
+            "saved_quality": 100, "is_calibrated": 1,
+            "attempt_id": 1, "request_id": request,
+        })
 
     def test_analytics_decode(self):
         # ts=12345, shot=7, rms=250, jerk=120, az_mg=-40, samples=200, reserved=0
