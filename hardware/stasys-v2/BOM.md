@@ -1,5 +1,7 @@
 # STASYS v2 — Bill of Materials
 
+**Last updated:** 2026-12-26
+
 **Board:** `stasys-v2` wearable sensor pod  
 **Revision:** 1.1  
 **Date:** 2026-11-28  

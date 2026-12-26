@@ -1,6 +1,12 @@
 # CLAUDE.md
 
+**Last updated:** 2026-12-26
+
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Documentation convention
+
+When creating or editing a Markdown file, add or refresh its `**Last updated:** YYYY-MM-DD` line immediately below the title. Use the current date in Asia/Jakarta. Keep original design, revision and historical dates separate. Refresh only files actually changed.
 
 ## Project overview
 

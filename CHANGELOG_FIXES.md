@@ -1,5 +1,7 @@
 # CHANGELOG_FIXES — STASYS_FW
 
+**Last updated:** 2026-12-26
+
 Catatan perbaikan terverifikasi (terbaru di atas).
 
 ### Fix #2 — Auth Bluetooth SPP v3: challenge-response sebelum streaming

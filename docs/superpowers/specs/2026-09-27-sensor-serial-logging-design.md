@@ -1,5 +1,7 @@
 # Sensor Serial Logging Design
 
+**Last updated:** 2026-12-26
+
 ## Goal
 
 Add readable serial diagnostics for the accelerometer, gyroscope, and magnetometer after Bluetooth authentication.

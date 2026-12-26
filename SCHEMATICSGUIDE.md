@@ -1,5 +1,7 @@
 # STASYS Firmware Hardware / Schematic Guide
 
+**Last updated:** 2026-12-26
+
 This guide documents the hardware connections implied by the active ESP32 firmware. It is a firmware-derived reference, **not a complete or verified electrical schematic**. Confirm module pin labels, supply requirements, analog front-end components, and battery-divider values against the actual hardware before powering or fabricating a board.
 
 ## Controller

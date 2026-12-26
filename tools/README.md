@@ -1,5 +1,7 @@
 # STASYS Bluetooth packet guide
 
+**Last updated:** 2026-12-26
+
 `stasys_packet.py` is a reference decoder for the firmware's Bluetooth Classic
 Serial Port Profile (SPP) stream. It can decode offline captures or read live
 from a Windows Bluetooth outgoing COM port. The live mode requires `pyserial`.

@@ -1,5 +1,7 @@
 # STASYS Bluetooth Auth Protocol (v3) — Python Guide
 
+**Last updated:** 2026-12-26
+
 App-layer HMAC challenge-response before binary sensor frames are sent.
 Bluetooth SPP stays open (`ESP_SPP_SEC_NONE`); only authenticated clients get
 telemetry.

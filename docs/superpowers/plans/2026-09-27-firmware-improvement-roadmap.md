@@ -1,5 +1,7 @@
 # STASYS Firmware Improvement Roadmap
 
+**Last updated:** 2026-12-26
+
 > **For agentic workers:** Use the subsystem plans in this directory as the executable work breakdown. Do not implement later phases before the acceptance gates of earlier phases pass.
 
 ## Recommended order

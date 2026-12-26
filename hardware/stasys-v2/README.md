@@ -1,5 +1,7 @@
 # STASYS v2 hardware (KiCad)
 
+**Last updated:** 2026-12-26
+
 | Document | Purpose |
 |----------|---------|
 | [BOM.md](./BOM.md) | Parts, variants, LCSC hints (rev 1.1) |

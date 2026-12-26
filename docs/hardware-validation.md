@@ -1,5 +1,7 @@
 # Hardware validation — STASYS v2
 
+**Last updated:** 2026-12-26
+
 Record each test with board identity, firmware commit, tool versions, and raw evidence.
 
 ## Targets

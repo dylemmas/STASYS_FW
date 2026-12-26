@@ -1,5 +1,7 @@
 # STASYS Bluetooth Protocol v3 — Android Integration and Calibration Guide
 
+**Last updated:** 2026-12-26
+
 STASYS requires a v3 proof before it streams. The SPP service uses
 `ESP_SPP_SEC_NONE`. The firmware does not require link encryption or check
 for an existing bond. The host can impose its own pairing policy.

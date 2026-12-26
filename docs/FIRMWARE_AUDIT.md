@@ -1,5 +1,7 @@
 # STASYS firmware audit and operating guide
 
+**Last updated:** 2026-12-26
+
 
 > Follow-up: quick calibration and the Android status protocol were revised after this audit. See [Android calibration workflow](STASYS_AUTH_PROTOCOL.md#7-android-sensor-calibration). The original audit results below describe the earlier revision.
 
