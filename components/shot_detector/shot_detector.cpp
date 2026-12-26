@@ -1,5 +1,6 @@
 #include "shot_detector.h"
 
+#include <atomic>
 #include <limits.h>
 #include <math.h>
 #include <stdlib.h>
@@ -9,7 +10,6 @@ typedef struct {
     staysys_detector_sample_t ring[STAYSYS_SHOT_DETECTOR_RING_SIZE];
     uint8_t ring_head;
     uint32_t last_shot_time_us;
-    uint16_t shot_count;
     uint16_t max_piezo;
     int16_t max_accel[3];
     int16_t max_gyro[3];
@@ -24,6 +24,8 @@ typedef struct {
 } shot_detector_state_t;
 
 static shot_detector_state_t s_state;
+// One sensor task writes the counter, the command task snapshots it.
+static std::atomic<uint16_t> s_shot_count{0};
 
 static const staysys_shot_detector_config_t s_defaults = {
     .piezo_threshold = 800,
@@ -120,6 +122,7 @@ void staysys_shot_detector_init(void)
 {
     memset(&s_state, 0, sizeof(s_state));
     s_state.cfg = s_defaults;
+    s_shot_count = 0;
 }
 
 void staysys_shot_detector_set_config(const staysys_shot_detector_config_t *cfg)
@@ -132,7 +135,7 @@ void staysys_shot_detector_get_config(staysys_shot_detector_config_t *out)
     if (out != NULL) *out = s_state.cfg;
 }
 
-uint16_t staysys_shot_detector_shot_count(void) { return s_state.shot_count; }
+uint16_t staysys_shot_detector_shot_count(void) { return s_shot_count.load(); }
 
 bool staysys_shot_detector_process(const staysys_detector_sample_t *sample,
                                    staysys_shot_event_t *event_out)
@@ -206,12 +209,13 @@ bool staysys_shot_detector_process(const staysys_detector_sample_t *sample,
     if (sample->timestamp_us - s_state.last_shot_time_us < debounce_us) return false;
 
     s_state.last_shot_time_us = sample->timestamp_us;
-    s_state.shot_count++;
+    const uint16_t number = (uint16_t)(s_shot_count.load() + 1u);
+    s_shot_count.store(number);
 
     if (event_out != NULL) {
         memset(event_out, 0, sizeof(*event_out));
         event_out->timestamp_us = sample->timestamp_us;
-        event_out->shot_number = s_state.shot_count;
+        event_out->shot_number = number;
         event_out->piezo_peak = s_state.max_piezo;
         event_out->accel_peak_x = s_state.max_accel[0];
         event_out->accel_peak_y = s_state.max_accel[1];

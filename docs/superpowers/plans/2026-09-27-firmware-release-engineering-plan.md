@@ -1,5 +1,7 @@
 # Firmware Release Engineering and Validation Implementation Plan
 
+**Last updated:** 2026-12-26
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Make firmware builds reproducible, flash-safe, physically defensible, and continuously validated against protocol and hardware assumptions.

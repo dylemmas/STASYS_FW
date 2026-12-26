@@ -32,10 +32,7 @@ static void put_f32_le(uint8_t *out, float value)
 {
     uint32_t bits;
     memcpy(&bits, &value, sizeof(bits));
-    out[0] = (uint8_t)(bits & 0xffu);
-    out[1] = (uint8_t)((bits >> 8) & 0xffu);
-    out[2] = (uint8_t)((bits >> 16) & 0xffu);
-    out[3] = (uint8_t)(bits >> 24);
+    put_u32_le(out, bits);
 }
 
 size_t staysys_packet_serialize(const staysys_packet_payload_t *payload,

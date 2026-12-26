@@ -15,6 +15,7 @@ CMD_CALIBRATE_STATUS = 0x24
 CMD_SET_MOUNT_MODE = 0x25
 CMD_GET_CALIBRATION = 0x26
 CMD_SET_MAG_OFFSET = 0x27
+CMD_CAL_DETAIL = 0x28
 
 EVT_SESSION_STARTED = 0x10
 EVT_SESSION_STOPPED = 0x11
@@ -28,11 +29,13 @@ RSP_CONFIG = 0x82
 RSP_ACK = 0x83
 RSP_CAL_STATUS = 0x84
 RSP_CALIBRATION = 0x85
+RSP_CAL_DETAIL = 0x86
 
 FEATURE_LEGACY_STREAM = 0x0040
 FEATURE_CALIBRATED = 0x0080
 FEATURE_SHOT_EVENTS = 0x0100
 FEATURE_SHOT_ANALYTICS = 0x0200
+FEATURE_CAL_DETAIL = 0x0400
 
 
 def crc16_ccitt(data: bytes) -> int:
@@ -99,3 +102,17 @@ def decode_calibration(payload: bytes):
 
 def command_set_mag_offset(x: int, y: int, z: int) -> bytes:
     return encode(CMD_SET_MAG_OFFSET, struct.pack("<hhh", x, y, z))
+
+
+def command_cal_detail(request_id: int) -> bytes:
+    return encode(CMD_CAL_DETAIL, struct.pack("<I", request_id))
+
+
+def decode_cal_detail(payload: bytes):
+    """Decode the 13-byte quick-calibration status response (0x86)."""
+    phase, progress, result, quality, calibrated, attempt, request = struct.unpack("<BBBBBII", payload)
+    return {
+        "phase": phase, "progress": progress, "result": result,
+        "saved_quality": quality, "is_calibrated": calibrated,
+        "attempt_id": attempt, "request_id": request,
+    }

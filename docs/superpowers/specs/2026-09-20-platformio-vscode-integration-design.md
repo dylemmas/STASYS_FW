@@ -1,5 +1,7 @@
 # PlatformIO and VS Code Integration Design
 
+**Last updated:** 2026-12-26
+
 ## Goal
 
 Make the existing firmware directory a complete PlatformIO/VS Code project so the user can build, flash, and monitor the ESP32 firmware without changing the established ESP-IDF component layout.

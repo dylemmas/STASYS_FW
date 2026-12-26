@@ -11,7 +11,6 @@ typedef enum {
     DEC_READ_PAYLOAD,
     DEC_READ_CRC_LO,
     DEC_READ_CRC_HI,
-    DEC_PACKET_READY,
 } decoder_state_t;
 
 typedef struct {
@@ -43,7 +42,7 @@ uint16_t stasys_crc16_ccitt(const uint8_t *data, uint16_t len)
 
 uint16_t stasys_encode_packet(uint8_t type, const void *payload, uint16_t len, uint8_t *out_buffer)
 {
-    if (out_buffer == NULL || len > STAYSYS_MAX_PAYLOAD_SIZE) {
+    if (out_buffer == NULL || len > STAYSYS_MAX_PAYLOAD_SIZE || (len && !payload)) {
         return 0;
     }
     uint16_t idx = 0;
@@ -52,7 +51,7 @@ uint16_t stasys_encode_packet(uint8_t type, const void *payload, uint16_t len, u
     out_buffer[idx++] = type;
     out_buffer[idx++] = (uint8_t)(len & 0xff);
     out_buffer[idx++] = (uint8_t)((len >> 8) & 0xff);
-    if (payload != NULL && len > 0) {
+    if (len > 0) {
         memcpy(&out_buffer[idx], payload, len);
         idx += len;
     }
@@ -133,12 +132,6 @@ bool stasys_decode_byte(uint8_t byte, stasys_decoded_packet_t *out_pkt)
         break;
     case DEC_READ_CRC_HI:
         s_decoder.crc_received |= (uint16_t)byte << 8;
-        s_decoder.state = DEC_PACKET_READY;
-        break;
-    default:
-        break;
-    }
-    if (s_decoder.state == DEC_PACKET_READY) {
         return consume_ready(out_pkt);
     }
     return false;

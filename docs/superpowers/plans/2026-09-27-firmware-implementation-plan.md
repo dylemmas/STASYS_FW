@@ -1,5 +1,7 @@
 # STASYS Firmware Improvement Implementation Plan
 
+**Last updated:** 2026-12-26
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans (recommended) to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Harden STASYS from bypassable Bluetooth telemetry into a testable production firmware with secure sessions, authenticated frames, reliable sensor behavior, and reproducible release validation.

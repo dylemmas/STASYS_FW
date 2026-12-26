@@ -1,5 +1,7 @@
 # Sensor Serial Logging Implementation Plan
 
+**Last updated:** 2026-12-26
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Print authenticated accelerometer, gyroscope, and magnetometer X/Y/Z readings to the serial monitor every 500 ms without changing the Bluetooth protocol.

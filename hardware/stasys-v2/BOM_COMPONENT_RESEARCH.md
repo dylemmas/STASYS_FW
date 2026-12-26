@@ -1,5 +1,7 @@
 # STASYS v2 — Component Selection Research (Rev 1.1)
 
+**Last updated:** 2026-12-26
+
 Deep engineering notes untuk memilih dan membeli komponen. **Firmware adalah arbiter akhir** — lihat [sensor_hal.cpp](../../components/sensors/sensor_hal.cpp) dan [CLAUDE.md](../../CLAUDE.md).
 
 ---

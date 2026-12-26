@@ -1,8 +1,10 @@
 # STASYS v2 — KiCad 8 Schematic & Layout Agent Guide
 
+**Last updated:** 2026-12-26
+
 **Audience:** Agents or engineers implementing `hardware/stasys-v2/stasys-v2.kicad_pro`  
 **BOM:** [BOM.md](./BOM.md)  
-**Firmware GPIO:** [components/system_config.h](../../components/system_config.h)
+**Firmware GPIO:** [components/system_config/system_config.h](../../components/system_config/system_config.h)
 
 ---
 

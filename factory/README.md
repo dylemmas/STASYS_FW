@@ -1,5 +1,7 @@
 # Factory keys
 
+**Last updated:** 2026-12-26
+
 This directory holds the manufacturer secret keys. **The `.pem`/`.key` files in
 this directory are gitignored and must never be committed or uploaded anywhere.**
 
