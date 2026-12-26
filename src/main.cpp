@@ -1,4 +1,5 @@
 #include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
 #include "freertos/task.h"
 #include "esp_log.h"
 #include "nvs_flash.h"
@@ -20,6 +21,16 @@
 static const char *TAG = "stasys";
 static staysys_hal_t sensors;
 
+struct sensor_snapshot {
+    staysys_packet_payload_t payload;
+    bool imu_valid;
+    bool mag_valid;
+    bool piezo_valid;
+};
+
+// Keep only the latest sample and format it outside the sensor task.
+static QueueHandle_t sensor_monitor_queue;
+
 static void sensor_task(void *)
 {
     int16_t last_mpu[6] = {0};
@@ -35,6 +46,8 @@ static void sensor_task(void *)
         // Allow the calibration worker to own sensor acquisition after settling.
         // The Bluetooth command/response task remains active.
         if (stasys_cal_user_in_progress()) {
+            const sensor_snapshot snapshot = {};
+            xQueueOverwrite(sensor_monitor_queue, &snapshot);
             vTaskDelay(pdMS_TO_TICKS(10));
             continue;
         }
@@ -45,6 +58,7 @@ static void sensor_task(void *)
         int64_t gyro_sum[3] = {0};
         int successful_mpu_reads = 0;
         uint16_t max_piezo = 0;
+        bool piezo_valid = false;
         for (int i = 0; i < STASYS_OVERSAMPLE_LOOPS; ++i) {
             if (staysys_mpu_read(&sensors, last_mpu) != ESP_OK) {
                 esp_rom_delay_us(STASYS_SENSOR_DELAY_US);
@@ -54,7 +68,7 @@ static void sensor_task(void *)
             stasys_analytics_push_imu(cal_mpu, &cal_mpu[3]);
             ++successful_mpu_reads;
             int piezo = 0;
-            staysys_piezo_read(&sensors, &piezo);
+            if (staysys_piezo_read(&sensors, &piezo) == ESP_OK) piezo_valid = true;
             if (piezo > max_piezo) max_piezo = (uint16_t)piezo;
             staysys_detector_sample_t det_sample = {
                 .timestamp_us = (uint32_t)esp_timer_get_time(),
@@ -99,8 +113,13 @@ static void sensor_task(void *)
             memcpy(previous, current, sizeof(previous));
             esp_rom_delay_us(STASYS_SENSOR_DELAY_US);
         }
-        if (successful_mpu_reads == 0) continue;
-        if (staysys_mag_read(&sensors, last_mag) == ESP_OK) {
+        if (successful_mpu_reads == 0) {
+            const sensor_snapshot snapshot = {};
+            xQueueOverwrite(sensor_monitor_queue, &snapshot);
+            continue;
+        }
+        const bool mag_valid = staysys_mag_read(&sensors, last_mag) == ESP_OK;
+        if (mag_valid) {
             stasys_cal_apply_mag(last_mag, cal_mag);
         } else {
             memset(cal_mag, 0, sizeof(cal_mag));
@@ -118,15 +137,11 @@ static void sensor_task(void *)
             .mag_x = cal_mag[0], .mag_y = cal_mag[1], .mag_z = cal_mag[2],
             .piezo = max_piezo, .battery = stasys_cmd_battery_percent(),
         };
+        const sensor_snapshot snapshot = {payload, true, mag_valid, piezo_valid};
+        xQueueOverwrite(sensor_monitor_queue, &snapshot);
 #if STASYS_DEBUG_SENS
         int64_t now = esp_timer_get_time();
         if (now >= next_log_deadline) {
-            ESP_LOGI(TAG, "SENS accel[m/s2]=(%.3f,%.3f,%.3f) gyro[rad/s]=(%.3f,%.3f,%.3f) mag[raw]=(%d,%d,%d) piezo[raw]=%u",
-                     payload.ax, payload.ay, payload.az,
-                     payload.gx, payload.gy, payload.gz,
-                     payload.mag_x, payload.mag_y, payload.mag_z,
-                     (unsigned)payload.piezo);
-
             int piezo_min = 4095, piezo_max = 0, piezo_sum = 0;
             int piezo_nonzero = 0, piezo_errors = 0;
             const int piezo_burst_count = 200;
@@ -163,6 +178,8 @@ static void sensor_task(void *)
 
 static void battery_task(void *)
 {
+    const TickType_t report_period = pdMS_TO_TICKS(1000);
+    TickType_t last_wake = xTaskGetTickCount();
     while (true) {
         int sum = 0;
         int successful = 0;
@@ -173,11 +190,25 @@ static void battery_task(void *)
                 ++successful;
             }
         }
-        if (successful > 0) {
-            float voltage = (sum / (float)successful) / 4095.0f * 3.3f * STASYS_VOLTAGE_DIVIDER_RATIO;
+        const bool battery_valid = successful > 0;
+        const float battery_raw = battery_valid ? sum / (float)successful : 0.0f;
+        const float voltage = battery_raw / 4095.0f * 3.3f * STASYS_VOLTAGE_DIVIDER_RATIO;
+        if (battery_valid) {
             stasys_cmd_set_battery_percent((uint8_t)staysys_battery_percentage(voltage));
         }
-        vTaskDelay(pdMS_TO_TICKS(2000));
+
+        sensor_snapshot snapshot = {};
+        xQueuePeek(sensor_monitor_queue, &snapshot, 0);
+        const auto &payload = snapshot.payload;
+        ESP_LOGI(TAG, "SENS accel[m/s2]=(%.3f,%.3f,%.3f) gyro[rad/s]=(%.3f,%.3f,%.3f) "
+                      "mag[raw]=(%d,%d,%d) piezo[raw]=%u battery=%.1f ADC,%.2f V,%u%% "
+                      "valid[imu,mag,piezo,batt]=%d,%d,%d,%d",
+                 payload.ax, payload.ay, payload.az,
+                 payload.gx, payload.gy, payload.gz,
+                 payload.mag_x, payload.mag_y, payload.mag_z, (unsigned)payload.piezo,
+                 battery_raw, voltage, (unsigned)stasys_cmd_battery_percent(),
+                 snapshot.imu_valid, snapshot.mag_valid, snapshot.piezo_valid, battery_valid);
+        vTaskDelayUntil(&last_wake, report_period);
     }
 }
 
@@ -197,6 +228,8 @@ extern "C" void app_main(void)
     staysys_shot_detector_init();
     stasys_cmd_init();
     stasys_cmd_set_mpu_whoami(sensors.imu_whoami);
+    sensor_monitor_queue = xQueueCreate(1, sizeof(sensor_snapshot));
+    if (sensor_monitor_queue == nullptr) abort();
     spp_link_start();
     if (xTaskCreatePinnedToCore(sensor_task, "sensor", 6144, NULL, 1, NULL, 1) != pdPASS) abort();
     if (xTaskCreatePinnedToCore(battery_task, "battery", 3072, NULL, 1, NULL, 0) != pdPASS) abort();

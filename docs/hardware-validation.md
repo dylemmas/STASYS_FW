@@ -44,6 +44,7 @@ Unexplained failures:
 
 ## Regression checks
 
+- Upload the current `esp32dev` image and open the serial monitor at 115200 baud. Verify one `SENS` line per second with or without an app connection. It includes acceleration, gyroscope, magnetometer, peak piezo and battery readings. A `0` in `valid[imu,mag,piezo,batt]` marks an unavailable reading. During quick calibration, the motion fields are marked unavailable while the calibration worker owns those sensors.
 - Leave a fresh connection idle before proof. Confirm that the board requests disconnect after about 10 seconds and accepts a new connection.
 - Confirm the Android and Python clients can reconnect, receive telemetry and request configuration.
 - Run a second session without any events. Confirm a count of zero even if the first session had events.

@@ -50,6 +50,14 @@ class SensLogTests(unittest.TestCase):
         call = extract_call(self.source, 'ESP_LOGI(TAG, "SENS')
         self.assertIn("payload.piezo", call)
 
+    def test_sens_log_is_in_the_one_second_task_without_the_debug_guard(self):
+        task = self.source.split("static void battery_task(void *)", 1)[1]
+        task = task.split('extern "C" void app_main', 1)[0]
+        self.assertIn("pdMS_TO_TICKS(1000)", task)
+        self.assertIn("vTaskDelayUntil(&last_wake, report_period)", task)
+        self.assertNotIn("STASYS_DEBUG_SENS", task)
+        self.assertTrue(extract_call(task, 'ESP_LOGI(TAG, "SENS'))
+
 
 class PiezoBurstDiagnosticTests(unittest.TestCase):
     """Stage 1: burst characterization log in the diagnostic branch."""
